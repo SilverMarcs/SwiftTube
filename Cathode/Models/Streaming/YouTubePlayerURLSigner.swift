@@ -31,13 +31,19 @@ actor YouTubePlayerURLSigner {
     }
 
     private let session: URLSession
-    private var cachedPlayerURL: URL?
+    private let scripts: YouTubeSolverScriptStore
 #if canImport(JavaScriptCore)
-    private var cachedSolver: YouTubeSignatureSolver?
+    private var cachedPlayer: (url: URL, javaScript: String)?
+    private var cachedSolver: (playerURL: URL, scriptVersion: Int, solver: YouTubeSignatureSolver)?
+    private var failedSolvers: Set<String> = []
 #endif
 
-    init(session: URLSession = YouTubeMediaTransport.session) {
+    init(
+        session: URLSession = YouTubeMediaTransport.session,
+        scripts: YouTubeSolverScriptStore = .shared
+    ) {
         self.session = session
+        self.scripts = scripts
     }
 
     func resolve(
@@ -50,11 +56,10 @@ actor YouTubePlayerURLSigner {
             return challenges.map(\.url)
         }
 #if canImport(JavaScriptCore)
-        let solver = try await solver(for: playerJavaScriptURL)
-        let response = try solver.solve(.init(
-            nInputs: Array(Set(nInputs)),
-            signatureInputs: Array(Set(signatureInputs))
-        ))
+        let response = try await solve(
+            .init(nInputs: Array(Set(nInputs)), signatureInputs: Array(Set(signatureInputs))),
+            playerJavaScriptURL: playerJavaScriptURL
+        )
 
         return try challenges.map { challenge in
             guard var components = URLComponents(
@@ -113,9 +118,70 @@ actor YouTubePlayerURLSigner {
     }
 
 #if canImport(JavaScriptCore)
-    private func solver(for playerJavaScriptURL: URL) async throws -> YouTubeSignatureSolver {
-        if cachedPlayerURL == playerJavaScriptURL, let cachedSolver {
-            return cachedSolver
+    /// Tries the newest helper first, then the bundled one, then whatever the
+    /// solver host has published since, so a broken player only blocks
+    /// playback until a fixed helper is uploaded.
+    private func solve(
+        _ request: YouTubeSignatureSolver.SolveRequest,
+        playerJavaScriptURL: URL
+    ) async throws -> YouTubeSignatureSolver.SolveResponse {
+        await scripts.refreshIfStale()
+        let playerJavaScript = try await playerJavaScript(for: playerJavaScriptURL)
+        var lastError: Error = SigningError.missingSolution
+        for script in try await scripts.candidates()
+        where !failedSolvers.contains(Self.solverKey(playerJavaScriptURL, script)) {
+            do {
+                return try solve(request, playerJavaScriptURL: playerJavaScriptURL,
+                                 playerJavaScript: playerJavaScript, script: script)
+            } catch {
+                lastError = error
+            }
+        }
+        if let script = await scripts.refreshNow() {
+            return try solve(request, playerJavaScriptURL: playerJavaScriptURL,
+                             playerJavaScript: playerJavaScript, script: script)
+        }
+        throw lastError
+    }
+
+    private func solve(
+        _ request: YouTubeSignatureSolver.SolveRequest,
+        playerJavaScriptURL: URL,
+        playerJavaScript: String,
+        script: YouTubeSolverScriptStore.Script
+    ) throws -> YouTubeSignatureSolver.SolveResponse {
+        do {
+            let solver: YouTubeSignatureSolver
+            if let cachedSolver, cachedSolver.playerURL == playerJavaScriptURL,
+               cachedSolver.scriptVersion == script.version {
+                solver = cachedSolver.solver
+            } else {
+                solver = try YouTubeSignatureSolver(playerJavaScript: playerJavaScript, helperScript: script.source)
+            }
+            let response = try solver.solve(request)
+            let solvedN = request.nInputs.allSatisfy { input in
+                response.nValues[input].map { !$0.isEmpty && $0 != input } ?? false
+            }
+            let solvedSignatures = request.signatureInputs.allSatisfy {
+                response.signatureValues[$0]?.isEmpty == false
+            }
+            guard solvedN, solvedSignatures else { throw SigningError.missingSolution }
+            cachedSolver = (playerJavaScriptURL, script.version, solver)
+            return response
+        } catch {
+            print("Solver script \(script.version) failed for \(playerJavaScriptURL.path()): \(error)")
+            failedSolvers.insert(Self.solverKey(playerJavaScriptURL, script))
+            throw error
+        }
+    }
+
+    private static func solverKey(_ playerJavaScriptURL: URL, _ script: YouTubeSolverScriptStore.Script) -> String {
+        "\(playerJavaScriptURL.absoluteString)#\(script.version)"
+    }
+
+    private func playerJavaScript(for playerJavaScriptURL: URL) async throws -> String {
+        if let cachedPlayer, cachedPlayer.url == playerJavaScriptURL {
+            return cachedPlayer.javaScript
         }
         var request = URLRequest(url: playerJavaScriptURL)
         request.httpShouldHandleCookies = false
@@ -127,10 +193,8 @@ actor YouTubePlayerURLSigner {
         else {
             throw SigningError.invalidPlayerResponse
         }
-        let solver = try YouTubeSignatureSolver(playerJavaScript: javaScript)
-        cachedPlayerURL = playerJavaScriptURL
-        cachedSolver = solver
-        return solver
+        cachedPlayer = (playerJavaScriptURL, javaScript)
+        return javaScript
     }
 #endif
 }

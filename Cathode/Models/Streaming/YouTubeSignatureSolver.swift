@@ -5,12 +5,11 @@ import OSLog
 
 /// Runs YouTube's current player transformations inside JavaScriptCore.
 ///
-/// `yt_ejs_helper.js` is yt-dlp/ejs's solver bundled with meriyah and astring.
-/// Rebuild it from upstream when YouTube ships a player it can't preprocess.
+/// The helper is yt-dlp/ejs's solver bundled with meriyah and astring, supplied
+/// by `YouTubeSolverScriptStore`. Rebuild it with `Tools/solver`.
 nonisolated final class YouTubeSignatureSolver {
     enum SolverError: LocalizedError {
         case contextCreationFailed
-        case resourceNotFound(String)
         case evaluationFailed
         case resultConversionFailed
         case encodingFailed
@@ -21,8 +20,6 @@ nonisolated final class YouTubeSignatureSolver {
             switch self {
             case .contextCreationFailed:
                 "Could not create the JavaScript signing context."
-            case .resourceNotFound(let name):
-                "The YouTube signing resource \(name) is missing."
             case .evaluationFailed:
                 "The YouTube signing script could not be evaluated."
             case .resultConversionFailed:
@@ -108,7 +105,7 @@ nonisolated final class YouTubeSignatureSolver {
     private let playerJavaScript: String
     private var preprocessedPlayer: String?
 
-    init(playerJavaScript: String) throws {
+    init(playerJavaScript: String, helperScript: String) throws {
         self.playerJavaScript = playerJavaScript
         guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
             throw SolverError.contextCreationFailed
@@ -143,7 +140,7 @@ nonisolated final class YouTubeSignatureSolver {
             """#
         )
 
-        try evaluateResource(named: "yt_ejs_helper", extension: "js")
+        context.evaluateScript(helperScript)
     }
 
     func solve(_ request: SolveRequest) throws -> SolveResponse {
@@ -195,14 +192,6 @@ nonisolated final class YouTubeSignatureSolver {
             }
         }
         return SolveResponse(nValues: nValues, signatureValues: signatureValues)
-    }
-
-    private func evaluateResource(named name: String, extension fileExtension: String) throws {
-        guard let url = Bundle.main.url(forResource: name, withExtension: fileExtension) else {
-            throw SolverError.resourceNotFound("\(name).\(fileExtension)")
-        }
-        let source = try String(contentsOf: url, encoding: .utf8)
-        context.evaluateScript(source)
     }
 
     private func evaluate(_ input: Input) throws -> Response {

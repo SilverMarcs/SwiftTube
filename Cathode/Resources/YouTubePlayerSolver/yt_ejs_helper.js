@@ -27,7 +27,7 @@ var jsc = (() => {
     default: () => main
   });
 
-  // node_modules/.deno/meriyah@7.4.2/node_modules/meriyah/dist/meriyah.mjs
+  // node_modules/meriyah/dist/meriyah.mjs
   var version$1 = "7.4.2";
   var packageJson = {
     version: version$1
@@ -7538,7 +7538,7 @@ var jsc = (() => {
     return parse(data).body[0].expression;
   }
 
-  // node_modules/.deno/astring@1.9.0/node_modules/astring/dist/astring.mjs
+  // node_modules/astring/dist/astring.mjs
   var { stringify } = JSON;
   if (!String.prototype.repeat) {
     throw new Error(
