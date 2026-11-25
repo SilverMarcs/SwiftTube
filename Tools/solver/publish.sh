@@ -17,8 +17,13 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 swiftc -O "$TOOLS/sign.swift" -o "$WORK/sign" 2>/dev/null
 
+KEY=(security find-generic-password -s cathode-solver-signing -a ed25519 -w)
+PUBLIC=$("${KEY[@]}" | "$WORK/sign" public)
+grep -qF "$PUBLIC" "$TOOLS/../../Cathode/Models/Streaming/YouTubeSolverScriptStore.swift" \
+  || { echo "error: the Keychain signing key doesn't match the app's public key" >&2; exit 1; }
+
 SHA=$(shasum -a 256 "$HELPER" | cut -d' ' -f1)
-SIGNATURE=$(security find-generic-password -s cathode-solver-signing -a ed25519 -w | "$WORK/sign" sign "$VERSION" "$SHA")
+SIGNATURE=$("${KEY[@]}" | "$WORK/sign" sign "$VERSION" "$SHA")
 
 rm -f "$SITE"/[0-9]*.js
 cp "$HELPER" "$SITE/$VERSION.js"

@@ -25,5 +25,6 @@ LIVE=$(for video in dQw4w9WgXcQ jNQXAC9IVRw 9bZkp7q19f0; do
     "https://www.youtube.com/watch?v=$video" | grep -oE '/s/player/[0-9a-f]+/' | head -1 | cut -d/ -f4
 done | sort -u)
 
-swiftc -O "$TOOLS/verify.swift" -o "$WORK/verify" 2>/dev/null
+cp "$TOOLS/verify.swift" "$WORK/main.swift"
+swiftc -O "$WORK/main.swift" "$TOOLS/../../Cathode/Models/Streaming/YouTubeSignatureSolver.swift" -o "$WORK/verify" 2>/dev/null
 "$WORK/verify" "$HELPER" "$WORK/tests.json" $LIVE

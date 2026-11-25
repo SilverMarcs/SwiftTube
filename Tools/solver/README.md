@@ -16,7 +16,7 @@ Back it up: if it's lost, a new key needs an app release.
 1. `Tools/solver/build.sh <ejs-commit> /tmp/yt_ejs_helper.js` (needs `bun` and `node`)
 2. `Tools/solver/verify.sh /tmp/yt_ejs_helper.js <ejs-commit>`: every line must PASS
 3. `Tools/solver/publish.sh /tmp/yt_ejs_helper.js <YYYYMMDDNN>`
-4. Commit `Tools/solver/site`, which records what is live
+4. Commit `Tools/solver/site/manifest.json`, which records what is live
 
 To ship the same helper in the next build, copy it to
 `Cathode/Resources/YouTubePlayerSolver/yt_ejs_helper.js` and set

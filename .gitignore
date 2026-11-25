@@ -33,3 +33,4 @@ Screenshots
 
 # Wrangler local state
 .wrangler/
+Tools/solver/site/*.js

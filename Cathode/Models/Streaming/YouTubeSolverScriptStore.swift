@@ -7,7 +7,7 @@ import Foundation
 /// A newer helper published to the solver host replaces the bundled one
 /// without an App Store release, but only if it carries a valid signature.
 actor YouTubeSolverScriptStore {
-    struct Script: Sendable, Equatable {
+    struct Script: Sendable {
         let version: Int
         let source: String
     }
@@ -32,7 +32,7 @@ actor YouTubeSolverScriptStore {
     private var bundled: Script?
     private var downloaded: Script?
     private var loadedDownloaded = false
-    private var refreshTask: Task<Script?, Never>?
+    private var refreshTask: Task<Void, Never>?
 
     init(session: URLSession = YouTubeMediaTransport.session) {
         self.session = session
@@ -55,32 +55,29 @@ actor YouTubeSolverScriptStore {
         _ = startRefresh()
     }
 
-    /// Returns a script newer than every candidate tried, if the host has one.
-    func refreshNow() async -> Script? {
+    func refreshNow() async {
         await startRefresh().value
     }
 
-    private func startRefresh() -> Task<Script?, Never> {
+    private func startRefresh() -> Task<Void, Never> {
         if let refreshTask { return refreshTask }
-        let task = Task { await fetchNewerScript() }
-        refreshTask = task
-        Task {
-            _ = await task.value
+        let task = Task {
+            await fetchNewerScript()
             refreshTask = nil
         }
+        refreshTask = task
         return task
     }
 
-    private func fetchNewerScript() async -> Script? {
+    private func fetchNewerScript() async {
         do {
-            let (manifestData, _) = try await fetch(Self.manifestURL)
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
-            let manifest = try JSONDecoder().decode(Manifest.self, from: manifestData)
+            let manifest = try JSONDecoder().decode(Manifest.self, from: try await fetch(Self.manifestURL))
             let current = max(try bundledScript().version, downloadedScript()?.version ?? 0)
-            guard manifest.version > current else { return nil }
+            guard manifest.version > current else { return }
 
-            guard let scriptURL = URL(string: manifest.script, relativeTo: Self.manifestURL) else { return nil }
-            let (data, _) = try await fetch(scriptURL)
+            guard let scriptURL = URL(string: manifest.script, relativeTo: Self.manifestURL) else { return }
+            let data = try await fetch(scriptURL)
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             guard digest == manifest.sha256,
                   let signature = Data(base64Encoded: manifest.signature),
@@ -89,7 +86,7 @@ actor YouTubeSolverScriptStore {
                   let source = String(data: data, encoding: .utf8)
             else {
                 print("Solver script \(manifest.version) failed verification")
-                return nil
+                return
             }
 
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -98,28 +95,25 @@ actor YouTubeSolverScriptStore {
             where file.lastPathComponent != scriptFile(version: manifest.version).lastPathComponent {
                 try? FileManager.default.removeItem(at: file)
             }
-            let script = Script(version: manifest.version, source: source)
-            downloaded = script
+            downloaded = Script(version: manifest.version, source: source)
             print("Solver script updated to \(manifest.version)")
-            return script
         } catch {
             print("Solver script refresh failed: \(error)")
-            return nil
         }
     }
 
-    static func signedMessage(version: Int, sha256: String) -> Data {
+    private static func signedMessage(version: Int, sha256: String) -> Data {
         Data("cathode-solver\n\(version)\n\(sha256)".utf8)
     }
 
-    private func fetch(_ url: URL) async throws -> (Data, URLResponse) {
+    private func fetch(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
-        return (data, response)
+        return data
     }
 
     private func bundledScript() throws -> Script {

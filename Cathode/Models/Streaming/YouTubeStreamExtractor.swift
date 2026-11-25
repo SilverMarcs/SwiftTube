@@ -177,7 +177,7 @@ actor YouTubeStreamExtractor {
         urlSigner: YouTubePlayerURLSigner? = nil
     ) {
         self.session = session
-        self.urlSigner = urlSigner ?? YouTubePlayerURLSigner(session: session)
+        self.urlSigner = urlSigner ?? .shared
     }
 
     /// Returns the current web-player context used by authenticated tracking

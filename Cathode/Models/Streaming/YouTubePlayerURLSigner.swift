@@ -1,6 +1,8 @@
 import Foundation
 
 actor YouTubePlayerURLSigner {
+    static let shared = YouTubePlayerURLSigner()
+
     struct Challenge: Sendable {
         let url: URL
         let signature: String?
@@ -128,18 +130,17 @@ actor YouTubePlayerURLSigner {
         await scripts.refreshIfStale()
         let playerJavaScript = try await playerJavaScript(for: playerJavaScriptURL)
         var lastError: Error = SigningError.missingSolution
-        for script in try await scripts.candidates()
-        where !failedSolvers.contains(Self.solverKey(playerJavaScriptURL, script)) {
-            do {
-                return try solve(request, playerJavaScriptURL: playerJavaScriptURL,
-                                 playerJavaScript: playerJavaScript, script: script)
-            } catch {
-                lastError = error
+        for attempt in 0..<2 {
+            if attempt == 1 { await scripts.refreshNow() }
+            for script in try await scripts.candidates()
+            where !failedSolvers.contains(Self.solverKey(playerJavaScriptURL, script)) {
+                do {
+                    return try solve(request, playerJavaScriptURL: playerJavaScriptURL,
+                                     playerJavaScript: playerJavaScript, script: script)
+                } catch {
+                    lastError = error
+                }
             }
-        }
-        if let script = await scripts.refreshNow() {
-            return try solve(request, playerJavaScriptURL: playerJavaScriptURL,
-                             playerJavaScript: playerJavaScript, script: script)
         }
         throw lastError
     }
