@@ -44,11 +44,13 @@ actor YouTubePlayerURLSigner {
         _ challenges: [Challenge],
         playerJavaScriptURL: URL
     ) async throws -> [URL] {
-        guard !challenges.isEmpty else { return [] }
-#if canImport(JavaScriptCore)
-        let solver = try await solver(for: playerJavaScriptURL)
         let nInputs = challenges.compactMap { Self.nChallenge(in: $0.url) }
         let signatureInputs = challenges.compactMap(\.signature)
+        guard !nInputs.isEmpty || !signatureInputs.isEmpty else {
+            return challenges.map(\.url)
+        }
+#if canImport(JavaScriptCore)
+        let solver = try await solver(for: playerJavaScriptURL)
         let response = try solver.solve(.init(
             nInputs: Array(Set(nInputs)),
             signatureInputs: Array(Set(signatureInputs))

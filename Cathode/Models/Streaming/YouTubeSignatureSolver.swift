@@ -5,9 +5,8 @@ import OSLog
 
 /// Runs YouTube's current player transformations inside JavaScriptCore.
 ///
-/// The AST helper resources are the MIT-licensed solver already used by the
-/// project's former YouTubeKit dependency. Keeping this type private to the
-/// URL-signing actor lets the app retain its own transport and client policy.
+/// `yt_ejs_helper.js` is yt-dlp/ejs's solver bundled with meriyah and astring.
+/// Rebuild it from upstream when YouTube ships a player it can't preprocess.
 nonisolated final class YouTubeSignatureSolver {
     enum SolverError: LocalizedError {
         case contextCreationFailed
@@ -144,8 +143,6 @@ nonisolated final class YouTubeSignatureSolver {
             """#
         )
 
-        try evaluateResource(named: "meriyah", extension: "umd.js")
-        try evaluateResource(named: "astring", extension: "umd.js")
         try evaluateResource(named: "yt_ejs_helper", extension: "js")
     }
 
