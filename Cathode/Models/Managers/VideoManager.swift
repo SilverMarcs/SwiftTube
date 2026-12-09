@@ -640,6 +640,7 @@ final class VideoManager {
 
         session.phase = .installing(reason)
         session.source = source
+        if let strategy = source.strategy { session.adopt(strategy) }
         playbackSession = session
         if let details = source.details, currentVideo?.id == video.id {
             currentVideo = currentVideo?.filling(from: details)

@@ -85,6 +85,11 @@ struct PlaybackSession {
         return true
     }
 
+    /// The resolver may skip a strategy it knows will fail.
+    mutating func adopt(_ strategy: PlaybackStrategy) {
+        self.strategy = strategy
+    }
+
     mutating func resetStrategy() {
         strategy = .authenticatedEmbedded
     }

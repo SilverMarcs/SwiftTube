@@ -15,6 +15,7 @@ actor StreamResolver {
 
     private let extractor: YouTubeStreamExtractor
     private let manifests: HLSManifestService
+    private var authenticatedMediaRejectedAt: Date?
 
     private struct FilteredNativeHLSMaster {
         let manifest: String
@@ -37,7 +38,7 @@ actor StreamResolver {
         freshness: Freshness = .standard,
         startingWith strategy: PlaybackStrategy = .authenticatedEmbedded
     ) async throws -> PlaybackSource {
-        var attempt: PlaybackStrategy? = strategy
+        var attempt: PlaybackStrategy? = skippingRejected(strategy)
         var lastError: StreamResolutionError?
         while let strategy = attempt {
             do {
@@ -60,6 +61,7 @@ actor StreamResolver {
         strategy: PlaybackStrategy,
         freshness: Freshness = .standard
     ) async throws -> PlaybackSource {
+        let strategy = skippingRejected(strategy)
         do {
             try Task.checkCancellation()
             guard let context = await YouTubeStreamExtractor.playbackContext(for: strategy) else {
@@ -89,6 +91,16 @@ actor StreamResolver {
         } catch {
             throw StreamResolutionError.extraction(.network(String(describing: error)))
         }
+    }
+
+    /// A rejected authenticated media probe fails every video the same way.
+    private func skippingRejected(_ strategy: PlaybackStrategy) -> PlaybackStrategy {
+        guard strategy == .authenticatedEmbedded,
+              let rejectedAt = authenticatedMediaRejectedAt,
+              Date().timeIntervalSince(rejectedAt) < 30 * 60,
+              let next = strategy.next
+        else { return strategy }
+        return next
     }
 
     private func prepareSource(
@@ -224,10 +236,7 @@ actor StreamResolver {
                     "The language-filtered HLS rendition is below \(minimumHeight)p."
                 )
             }
-            try await preflightNativeHLSVariant(
-                filteredMaster.variantURLs[0],
-                requestHeaders: nativeHLS.requestHeaders
-            )
+            try await preflightNativeHLSVariant(filteredMaster.variantURLs[0], of: nativeHLS)
             let lease = try await manifests.registerNativeMaster(
                 filteredMaster.manifest,
                 requestHeaders: nativeHLS.requestHeaders
@@ -248,7 +257,7 @@ actor StreamResolver {
                     "The HLS master could not be constrained to an HD language rendition."
                 )
             }
-            try await preflightNativeHLSVariant(variant.url, requestHeaders: nativeHLS.requestHeaders)
+            try await preflightNativeHLSVariant(variant.url, of: nativeHLS)
             let lease = try await manifests.registerNativeMaster(
                 variant.manifest, requestHeaders: nativeHLS.requestHeaders
             )
@@ -263,10 +272,7 @@ actor StreamResolver {
                 "The HLS master contains no preflightable rendition."
             )
         }
-        try await preflightNativeHLSVariant(
-            preferredVariantURL,
-            requestHeaders: nativeHLS.requestHeaders
-        )
+        try await preflightNativeHLSVariant(preferredVariantURL, of: nativeHLS)
 
         // Never hand AVPlayer a remote master directly. AVFoundation does not
         // reliably preserve the client headers when it follows that master's
@@ -288,8 +294,9 @@ actor StreamResolver {
 
     private func preflightNativeHLSVariant(
         _ url: URL,
-        requestHeaders: [String: String]
+        of nativeHLS: YouTubeStreamExtraction.NativeHLS
     ) async throws {
+        let requestHeaders = nativeHLS.requestHeaders
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         request.timeoutInterval = 10
@@ -306,6 +313,44 @@ actor StreamResolver {
                 "The selected HLS rendition was rejected."
             )
         }
+        // Since 2026-12 googlevideo serves authenticated web-embedded HLS
+        // playlists but 403s every segment. AVPlayer then sits in .unknown for
+        // ~35 s before failing, so probe a segment here to fall back at once.
+        guard let segmentURL = Self.firstMediaURL(in: playlist, baseURL: url) else { return }
+        var segmentRequest = URLRequest(url: segmentURL)
+        segmentRequest.httpShouldHandleCookies = false
+        segmentRequest.timeoutInterval = 10
+        segmentRequest.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        segmentRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        for (header, value) in requestHeaders {
+            segmentRequest.setValue(value, forHTTPHeaderField: header)
+        }
+        let (_, segmentResponse) = try await YouTubeMediaTransport.session.data(for: segmentRequest)
+        guard let segmentHTTPResponse = segmentResponse as? HTTPURLResponse,
+              (200..<300).contains(segmentHTTPResponse.statusCode)
+        else {
+            let statusCode = (segmentResponse as? HTTPURLResponse)?.statusCode ?? -1
+            if statusCode == 403, nativeHLS.clientKind == .authenticatedEmbedded {
+                print("Authenticated HLS media rejected; skipping authenticated playback for 30 minutes")
+                authenticatedMediaRejectedAt = Date()
+            }
+            throw StreamResolutionError.adaptivePreparation(
+                "The selected HLS rendition's media was rejected (HTTP \(statusCode))."
+            )
+        }
+    }
+
+    private static func firstMediaURL(in playlist: String, baseURL: URL) -> URL? {
+        for rawLine in playlist.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#EXT-X-MAP:"), let uri = attribute(named: "URI", in: line) {
+                return URL(string: uri, relativeTo: baseURL)?.absoluteURL
+            }
+            if !line.isEmpty, !line.hasPrefix("#") {
+                return URL(string: line, relativeTo: baseURL)?.absoluteURL
+            }
+        }
+        return nil
     }
 
     private static func preferredNativeHLSVariantURL(
