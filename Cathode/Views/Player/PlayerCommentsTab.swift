@@ -60,21 +60,6 @@ private struct CommentCardContent: View {
                 Text(comment.author)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
-
-                Text("•")
-                    .foregroundStyle(.secondary)
-
-                Text(comment.publishedTime)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                if !comment.likeCount.isEmpty, comment.likeCount != "0" {
-                    Label(comment.likeCount, systemImage: "heart")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
 
             Text(comment.text)
