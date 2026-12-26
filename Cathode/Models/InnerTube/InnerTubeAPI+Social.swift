@@ -48,34 +48,19 @@ extension InnerTubeAPI {
         _ = try await postTV(endpoint: "subscription/unsubscribe", body: body)
     }
 
-    // MARK: - Next (related videos / SuggestionsController equivalent)
+    // MARK: - Next (related videos)
 
     /// Fetches related/suggested videos for a video.
     /// When authenticated, uses TVHTML5 on youtubei.googleapis.com so the Bearer
     /// token is accepted; without auth, falls back to the WEB client.
-    public func fetchNextInfo(videoId: String) async throws -> NextInfo {
+    public func fetchRelatedVideos(videoId: String) async throws -> [Video] {
         let isAuth = authToken != nil
-        var tvBody = makeBody(client: isAuth ? tvClientContext : webClientContext)
-        tvBody["videoId"] = videoId
-
-        if isAuth {
-            // TV client (/next) returns related videos but omits
-            // engagementPanels (where chapters live). Make a second sequential
-            // WEB /next call to extract chapters — no auth needed.
-            // (async let cannot be used here: [String:Any] is not Sendable in Swift 6.)
-            var webBody = makeBody(client: webClientContext)
-            webBody["videoId"] = videoId
-            let tvData  = try await postTV(endpoint: "next", body: tvBody)
-            let webData = try await post(endpoint: "next", body: webBody)
-            let videos   = parseRelatedVideos(from: tvData)
-            let chapters = parseChapters(from: webData)
-            return NextInfo(relatedVideos: videos, chapters: chapters)
-        } else {
-            let data     = try await post(endpoint: "next", body: tvBody)
-            let videos   = parseRelatedVideos(from: data)
-            let chapters = parseChapters(from: data)
-            return NextInfo(relatedVideos: videos, chapters: chapters)
-        }
+        var body = makeBody(client: isAuth ? tvClientContext : webClientContext)
+        body["videoId"] = videoId
+        let data = isAuth
+            ? try await postTV(endpoint: "next", body: body)
+            : try await post(endpoint: "next", body: body)
+        return parseRelatedVideos(from: data)
     }
 
     // MARK: - Comments
@@ -138,49 +123,6 @@ extension InnerTubeAPI {
         var seen = Set<String>()
         let related = (group?.videos ?? []).filter { seen.insert($0.id).inserted }
         return Array(related.prefix(25))
-    }
-
-    /// Parses video chapters from a `/next` response.
-    /// Chapters live in `engagementPanels[].engagementPanelSectionListRenderer
-    ///   .content.macroMarkersListRenderer.contents[].macroMarkersListItemRenderer`.
-    /// Each item carries a `title` text object and either
-    ///   - `onTap.watchEndpoint.startTimeSeconds` (Int) — preferred, or
-    ///   - `timeDescription` text object — fallback (parsed via `parseDuration`).
-    private func parseChapters(from json: [String: Any]) -> [Chapter] {
-        var chapters: [Chapter] = []
-        func walk(_ obj: Any, depth: Int = 0) {
-            guard depth < 50 else { return }
-            if let dict = obj as? [String: Any] {
-                if let renderer = dict["macroMarkersListItemRenderer"] as? [String: Any] {
-                    let title = (renderer["title"] as? [String: Any]).flatMap { extractText($0) } ?? ""
-                    // startTimeSeconds arrives as Int, Double, or NSNumber depending on
-                    // how JSONSerialization bridges the JSON number — handle all three.
-                    let startTime: TimeInterval? = {
-                        if let watchEndpoint = (renderer["onTap"] as? [String: Any])
-                            .flatMap({ $0["watchEndpoint"] as? [String: Any] }) {
-                            let raw = watchEndpoint["startTimeSeconds"]
-                            if let n = raw as? Int    { return TimeInterval(n) }
-                            if let n = raw as? Double { return n }
-                            if let n = raw as? NSNumber { return n.doubleValue }
-                            if let s = raw as? String { return TimeInterval(s) }
-                        }
-                        // Fallback: parse the visible time description (e.g. "1:23")
-                        return (renderer["timeDescription"] as? [String: Any])
-                            .flatMap { extractText($0) }
-                            .flatMap { parseDuration($0) }
-                    }()
-                    if let t = startTime {
-                        chapters.append(Chapter(title: title, startTime: t))
-                    }
-                    return
-                }
-                for value in dict.values { walk(value, depth: depth + 1) }
-            } else if let arr = obj as? [Any] {
-                for item in arr { walk(item, depth: depth + 1) }
-            }
-        }
-        walk(json)
-        return chapters.sorted { $0.startTime < $1.startTime }
     }
 
     /// Finds the comments continuation token inside the `engagementPanels` of a

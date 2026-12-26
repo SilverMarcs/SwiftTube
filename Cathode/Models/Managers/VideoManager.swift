@@ -964,9 +964,9 @@ final class VideoManager {
         isLoadingUpNext = true
         upNextTask = Task { [weak self] in
             guard let self else { return }
-            let info = try? await InnerTubeAPI.shared.fetchNextInfo(videoId: video.id)
+            let related = try? await InnerTubeAPI.shared.fetchRelatedVideos(videoId: video.id)
             guard self.currentVideo?.id == video.id else { return }
-            self.upNextVideos = info?.relatedVideos ?? []
+            self.upNextVideos = related ?? []
             self.isLoadingUpNext = false
         }
     }

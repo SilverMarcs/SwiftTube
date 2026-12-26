@@ -1,13 +1,5 @@
 import Foundation
 
-// MARK: - NextInfo
-
-/// Combined result from the `/next` InnerTube endpoint.
-public struct NextInfo: Sendable, Codable {
-    public let relatedVideos: [Video]
-    public let chapters: [Chapter]
-}
-
 // MARK: - ITAPIError
 
 public enum ITAPIError: LocalizedError {
