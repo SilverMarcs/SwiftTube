@@ -26,5 +26,6 @@ LIVE=$(for video in dQw4w9WgXcQ jNQXAC9IVRw 9bZkp7q19f0; do
 done | sort -u)
 
 cp "$TOOLS/verify.swift" "$WORK/main.swift"
-swiftc -O "$WORK/main.swift" "$TOOLS/../../Cathode/Models/Streaming/YouTubeSignatureSolver.swift" -o "$WORK/verify" 2>/dev/null
+swiftc -O "$WORK/main.swift" "$TOOLS/../../Cathode/Models/Streaming/YouTubeSignatureSolver.swift" -o "$WORK/verify" \
+  > "$WORK/swiftc.log" 2>&1 || { cat "$WORK/swiftc.log" >&2; exit 1; }
 "$WORK/verify" "$HELPER" "$WORK/tests.json" $LIVE

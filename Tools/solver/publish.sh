@@ -15,7 +15,7 @@ LIVE=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["versi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-swiftc -O "$TOOLS/sign.swift" -o "$WORK/sign" 2>/dev/null
+swiftc -O "$TOOLS/sign.swift" -o "$WORK/sign" > "$WORK/swiftc.log" 2>&1 || { cat "$WORK/swiftc.log" >&2; exit 1; }
 
 KEY=(security find-generic-password -s cathode-solver-signing -a ed25519 -w)
 PUBLIC=$("${KEY[@]}" | "$WORK/sign" public)
