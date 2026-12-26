@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 
 /// Tracks SponsorBlock segments for the currently-playing video and exposes the
@@ -7,7 +6,7 @@ import Foundation
 @Observable
 final class SponsorTracker {
     private(set) var segments: [SponsorSegment] = []
-    private(set) var currentSegment: SponsorSegment? = nil
+    private(set) var currentSegment: SponsorSegment?
 
     func update(segments: [SponsorSegment]) {
         self.segments = segments

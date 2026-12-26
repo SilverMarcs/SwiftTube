@@ -1,5 +1,5 @@
 /// The remote playback attempts are ordered and never cycle automatically.
-nonisolated enum PlaybackStrategy: CaseIterable, Sendable {
+nonisolated enum PlaybackStrategy: Sendable {
     case authenticatedEmbedded
     case visionOS
 

@@ -152,7 +152,6 @@ nonisolated enum FMP4Parser {
                 sidx = try parseSidx(data: data, payloadStart: payloadStart, end: boxEnd)
             case "moof":
                 // first fragment — we should have everything we need
-                offset = boxEnd
                 guard sidx != nil else { throw FMP4ParseError.missingSidx }
                 return try assemble(moovEnd: moovEnd, sidxInfo: sidxInfo, sidx: sidx!)
             default:

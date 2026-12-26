@@ -185,7 +185,7 @@ final class VideoManager {
         case .playing:
             session.intent = .playing
             if seconds > 0 {
-                watchtime.report(videoId: session.videoID, position: seconds, isFinal: false)
+                watchtime.report(videoId: session.videoID, position: seconds)
             }
         case .paused:
             // Suspension can pause AVPlayer without the user choosing Pause.
@@ -372,7 +372,7 @@ final class VideoManager {
         fetchUpNext(for: video)
         watchtime.begin(for: video)
 
-        startLoading(video, reason: .initial, freshness: .standard)
+        startLoading(video, freshness: .standard)
     }
 
     func retryPlayback() {
@@ -393,7 +393,7 @@ final class VideoManager {
         showUpNext = false
         watchtime.begin(for: video)
 
-        startLoading(video, reason: .manualRetry, freshness: .revalidate)
+        startLoading(video, freshness: .revalidate)
     }
 
     func restorePlaybackAfterActivation() {
@@ -434,11 +434,7 @@ final class VideoManager {
         if session.phase.isLoading, loadWasInterruptedByBackground {
             clearManifestServerRecovery(for: session.currentToken)
             loadWasInterruptedByBackground = false
-            startLoading(
-                video,
-                reason: .foregroundRecovery,
-                freshness: .revalidate
-            )
+            startLoading(video, freshness: .revalidate)
             return
         }
         loadWasInterruptedByBackground = false
@@ -487,11 +483,7 @@ final class VideoManager {
                 recordCurrentPositionIfHealthy(in: &currentSession)
                 playbackSession = currentSession
                 player.pause()
-                startLoading(
-                    video,
-                    reason: .expirationRefresh,
-                    freshness: .revalidate
-                )
+                startLoading(video, freshness: .revalidate)
                 return
             }
             if currentSession.intent == .playing {
@@ -509,13 +501,7 @@ final class VideoManager {
         playbackSession = currentSession
         player.pause()
 
-        startLoading(
-            video,
-            reason: !manifestIsAvailable || itemNeedsRecovery
-                ? .manifestRecovery
-                : .expirationRefresh,
-            freshness: .revalidate
-        )
+        startLoading(video, freshness: .revalidate)
     }
 
     /// Only recover a resumed player that makes no progress. Ordinary buffering
@@ -569,7 +555,6 @@ final class VideoManager {
 
     private func startLoading(
         _ video: Video,
-        reason: PlaybackSession.LoadReason,
         freshness: StreamResolver.Freshness
     ) {
         resumeWatchdogTask?.cancel()
@@ -583,7 +568,7 @@ final class VideoManager {
               session.videoID == video.id
         else { return }
 
-        let token = session.beginLoad(reason: reason)
+        let token = session.beginLoad()
         // Retain the player and its manifest lease until the replacement is
         // ready. Fullscreen AVKit presentations are attached to this player.
         playbackSession = session
@@ -594,7 +579,6 @@ final class VideoManager {
             await self.loadVideoStream(
                 for: video,
                 token: token,
-                reason: reason,
                 freshness: freshness
             )
             guard self.playbackSession?.matches(token) == true else { return }
@@ -605,7 +589,6 @@ final class VideoManager {
     private func loadVideoStream(
         for video: Video,
         token: PlaybackLoadToken,
-        reason: PlaybackSession.LoadReason,
         freshness: StreamResolver.Freshness
     ) async {
         guard isCurrent(token), !Task.isCancelled else { return }
@@ -638,7 +621,7 @@ final class VideoManager {
               session.matches(token)
         else { return }
 
-        session.phase = .installing(reason)
+        session.phase = .installing
         session.source = source
         if let strategy = source.strategy { session.adopt(strategy) }
         playbackSession = session
@@ -646,16 +629,7 @@ final class VideoManager {
             currentVideo = currentVideo?.filling(from: details)
         }
 
-        let playerItem: AVPlayerItem
-        if let httpUserAgent = source.httpUserAgent {
-            let asset = AVURLAsset(
-                url: source.url,
-                options: [AVURLAssetHTTPUserAgentKey: httpUserAgent]
-            )
-            playerItem = AVPlayerItem(asset: asset)
-        } else {
-            playerItem = AVPlayerItem(url: source.url)
-        }
+        let playerItem = AVPlayerItem(url: source.url)
         playerItem.preferredForwardBufferDuration = 30
         if player?.status == .failed {
             discardPlayer()
@@ -856,7 +830,7 @@ final class VideoManager {
             // second source is resolved. A load token rejects late first-item events.
             playbackSession = session
             player?.pause()
-            startLoading(video, reason: .strategyFallback, freshness: .revalidate)
+            startLoading(video, freshness: .revalidate)
             return
         }
 

@@ -77,7 +77,7 @@ struct ShortPlayerView: View {
                 guard let queue else { return }
                 let seconds = queue.currentTime().seconds
                 guard seconds.isFinite, seconds > 0, queue.timeControlStatus == .playing else { return }
-                reporter.report(videoId: id, position: seconds, isFinal: false)
+                reporter.report(videoId: id, position: seconds)
             }
         }
         player = queue

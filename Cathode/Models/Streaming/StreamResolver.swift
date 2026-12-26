@@ -19,7 +19,7 @@ actor StreamResolver {
 
     private struct FilteredNativeHLSMaster {
         let manifest: String
-        let variantURLs: [URL]
+        let variantURL: URL
         let languageCode: String
         let height: Int
     }
@@ -35,16 +35,13 @@ actor StreamResolver {
     /// Resolves the ordered attempts for consumers that handle their own player.
     func resolvePlaybackSource(
         videoID: String,
-        freshness: Freshness = .standard,
         startingWith strategy: PlaybackStrategy = .authenticatedEmbedded
     ) async throws -> PlaybackSource {
         var attempt: PlaybackStrategy? = skippingRejected(strategy)
         var lastError: StreamResolutionError?
         while let strategy = attempt {
             do {
-                return try await resolvePlaybackAttempt(
-                    videoID: videoID, strategy: strategy, freshness: freshness
-                )
+                return try await resolvePlaybackAttempt(videoID: videoID, strategy: strategy)
             } catch let error as StreamResolutionError {
                 if case .cancelled = error { throw error }
                 lastError = error
@@ -236,17 +233,13 @@ actor StreamResolver {
                     "The language-filtered HLS rendition is below \(minimumHeight)p."
                 )
             }
-            try await preflightNativeHLSVariant(filteredMaster.variantURLs[0], of: nativeHLS)
+            try await preflightNativeHLSVariant(filteredMaster.variantURL, of: nativeHLS)
             let lease = try await manifests.registerNativeMaster(
                 filteredMaster.manifest,
                 requestHeaders: nativeHLS.requestHeaders
             )
             Self.logger.info("Selected native HLS client=\(String(describing: nativeHLS.clientKind), privacy: .public) language=\(filteredMaster.languageCode, privacy: .public)")
-            return .nativeHLS(
-                lease: lease,
-                expiresAt: Self.expiry(of: nativeHLS.url),
-                httpUserAgent: nil
-            )
+            return .nativeHLS(lease: lease, expiresAt: Self.expiry(of: nativeHLS.url))
         }
 
         if let minimumHeight {
@@ -261,7 +254,7 @@ actor StreamResolver {
             let lease = try await manifests.registerNativeMaster(
                 variant.manifest, requestHeaders: nativeHLS.requestHeaders
             )
-            return .nativeHLS(lease: lease, expiresAt: Self.expiry(of: nativeHLS.url), httpUserAgent: nil)
+            return .nativeHLS(lease: lease, expiresAt: Self.expiry(of: nativeHLS.url))
         }
 
         guard let preferredVariantURL = Self.preferredNativeHLSVariantURL(
@@ -285,11 +278,7 @@ actor StreamResolver {
             requestHeaders: nativeHLS.requestHeaders
         )
         Self.logger.info("Selected proxied native HLS client=\(String(describing: nativeHLS.clientKind), privacy: .public)")
-        return .nativeHLS(
-            lease: lease,
-            expiresAt: Self.expiry(of: nativeHLS.url),
-            httpUserAgent: nil
-        )
+        return .nativeHLS(lease: lease, expiresAt: Self.expiry(of: nativeHLS.url))
     }
 
     private func preflightNativeHLSVariant(
@@ -514,7 +503,7 @@ actor StreamResolver {
         let variantLines = [selectedVariant.streamInfo, selectedVariant.url.absoluteString]
         return FilteredNativeHLSMaster(
             manifest: (globalLines + variantLines).joined(separator: "\n") + "\n",
-            variantURLs: [selectedVariant.url],
+            variantURL: selectedVariant.url,
             languageCode: selectedLanguage,
             height: selectedVariant.height
         )
@@ -534,18 +523,6 @@ actor StreamResolver {
         guard let markerRange = line.range(of: marker) else { return nil }
         let suffix = line[markerRange.upperBound...]
         return String(suffix.prefix { $0 != "," })
-    }
-
-    private func progressiveSource(
-        from extraction: YouTubeStreamExtraction
-    ) throws -> PlaybackSource {
-        guard let progressive = PlaybackSourceSelector.progressive(from: extraction.streams) else {
-            throw StreamResolutionError.noPlayableSource
-        }
-        return .progressive(
-            url: progressive.url,
-            expiresAt: Self.expiry(of: progressive.url)
-        )
     }
 
     private static func expiry(of urls: URL...) -> Date {

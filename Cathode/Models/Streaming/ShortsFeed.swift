@@ -75,7 +75,7 @@ final class ShortsFeed: SMVVideoFeed {
                 guard let self, let player, self.observedPlayer === player,
                       time.seconds.isFinite, time.seconds > 0,
                       player.timeControlStatus == .playing else { return }
-                self.watchtime.report(videoId: id, position: time.seconds, isFinal: false)
+                self.watchtime.report(videoId: id, position: time.seconds)
             }
         }
 

@@ -37,8 +37,6 @@ final class WatchtimeReporter {
     private var lastTickPosition: TimeInterval = 0
     private var lastTickTime: Date = .distantPast
 
-    var activeVideoId: String? { videoId }
-
     func begin(for video: Video) {
         // Do not cancel the previous fetch here. A final watchtime snapshot may
         // still be awaiting its tracking URLs after the app is foregrounded.
@@ -47,21 +45,16 @@ final class WatchtimeReporter {
         nextTrackingFetchAt = .distantPast
         let newSessionID = UUID()
         sessionID = newSessionID
-        cpn = nil
         trackingURLs = nil
-        videoId = nil
         segmentStart = 0
         lastPing = .distantPast
         playbackStarted = false
-        sessionStartedAt = .distantPast
         lastTickPosition = 0
         lastTickTime = .distantPast
         lastFinalizedPosition = nil
 
-        let newCpn = InnerTubeAPI.generateCPN()
-        let id = video.id
-        cpn = newCpn
-        videoId = id
+        cpn = InnerTubeAPI.generateCPN()
+        videoId = video.id
         sessionStartedAt = Date()
 
         fetchTrackingURLsIfNeeded()
@@ -109,7 +102,7 @@ final class WatchtimeReporter {
         }
     }
 
-    func report(videoId reportId: String, position: TimeInterval, isFinal: Bool) {
+    func report(videoId reportId: String, position: TimeInterval) {
         guard let cpn, videoId == reportId else { return }
         guard position.isFinite, position >= 0 else { return }
         guard let urls = trackingURLs else {
@@ -192,7 +185,7 @@ final class WatchtimeReporter {
         lastTickPosition = position
         lastTickTime = now
 
-        if !isFinal, now.timeIntervalSince(lastPing) < Self.segmentInterval { return }
+        if now.timeIntervalSince(lastPing) < Self.segmentInterval { return }
 
         let segStart = segmentStart
         let segEnd = position
