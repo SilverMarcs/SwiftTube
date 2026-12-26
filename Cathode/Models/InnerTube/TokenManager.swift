@@ -5,22 +5,12 @@ import Foundation
 // Actor that owns all Keychain storage for OAuth tokens.
 //
 // YTTVAuthManager creates and holds a TokenManager, reading initial token state
-// via `initialSnapshot` (nonisolated — safe from synchronous init).
-// Consumers that want to react to future token changes subscribe to `updates`.
-//
-// Conservative scope (task #62): YTTVAuthManager delegates Keychain I/O here but
-// still maintains its own @Observable stored vars for UI binding. The
-// AsyncStream is available for future consumer migration but not yet consumed
-// by InnerTubeAPI / VideoPreloadCache.
+// via `initialSnapshot` (nonisolated — safe from synchronous init). It delegates
+// Keychain I/O here but keeps its own @Observable stored vars for UI binding.
 
 public actor TokenManager {
 
     // MARK: - Types
-
-    public enum Update: Sendable {
-        case refreshed(token: String?, expiresAt: Date?)
-        case signedOut
-    }
 
     public struct Snapshot: Sendable {
         public let accessToken: String?
@@ -40,14 +30,6 @@ public actor TokenManager {
 
     private let service: String
 
-    // MARK: - Stream
-
-    private var continuation: AsyncStream<Update>.Continuation?
-
-    /// Subscribe to receive future token updates without polling YTTVAuthManager.
-    /// `nonisolated let` — accessible without `await`, safe cross-actor.
-    public nonisolated let updates: AsyncStream<Update>
-
     // MARK: - Initial snapshot
 
     /// Snapshot of Keychain values at init time.
@@ -58,11 +40,6 @@ public actor TokenManager {
 
     public init(keychainService: String = "com.cathode.ytauth") {
         service = keychainService
-
-        var cont: AsyncStream<Update>.Continuation!
-        let stream = AsyncStream<Update> { cont = $0 }
-        updates = stream
-        continuation = cont
 
         let snap = Snapshot(
             accessToken:     Self.kcGet(service: keychainService, key: "cathode_yt_access_token"),
@@ -84,15 +61,6 @@ public actor TokenManager {
         accountAvatarURL = snap.accountAvatarURL
     }
 
-    // MARK: - Reads
-
-    public func currentAccessToken() -> String?  { accessToken }
-    public func currentRefreshToken() -> String? { refreshToken }
-    public func currentTokenExpiry() -> Date?    { tokenExpiry }
-    public func currentAccountName() -> String?  { accountName }
-    public func currentAvatarURL() -> URL?       { accountAvatarURL }
-    public func isSignedIn() -> Bool             { accessToken != nil }
-
     // MARK: - Mutations
 
     public func setToken(
@@ -108,7 +76,6 @@ public actor TokenManager {
         self.accountName      = accountName
         self.accountAvatarURL = avatarURL
         persistToKeychain()
-        continuation?.yield(.refreshed(token: access, expiresAt: expiry))
     }
 
     public func clearToken() {
@@ -118,7 +85,6 @@ public actor TokenManager {
         accountName      = nil
         accountAvatarURL = nil
         deleteFromKeychain()
-        continuation?.yield(.signedOut)
     }
 
     // MARK: - Private Keychain I/O

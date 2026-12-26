@@ -14,9 +14,6 @@ public final class YTCookieAuth {
 
     public private(set) var isSignedIn = false
     private(set) var historySyncStatus: WatchHistorySyncStatus = .unverified
-    public private(set) var lastSyncedAt: Date?
-    public private(set) var iCloudSyncedAt: Date?
-    public private(set) var hydratedFromICloud = false
     private(set) var sapisid: String?
     private(set) var authCookies: [HTTPCookie] = []
 
@@ -70,7 +67,7 @@ public final class YTCookieAuth {
             adoptLatestSession()
             if current == nil && !cookies.isEmpty {
                 let legacy = YTCookieSession(cookies: YTCookieSession.normalized(cookies), now: .distantPast)
-                install(legacy, fromCloud: false)
+                install(legacy)
             }
         }
         clearLegacySharedCookies()
@@ -88,14 +85,12 @@ public final class YTCookieAuth {
 
     private func adoptLatestSession() {
         guard let remote = store.latest(), current.map({ remote.isNewer(than: $0) }) ?? true else { return }
-        install(remote, fromCloud: true)
-        iCloudSyncedAt = Date()
+        install(remote)
     }
 
-    private func install(_ session: YTCookieSession, fromCloud: Bool) {
+    private func install(_ session: YTCookieSession) {
         current = session
         store.saveLocal(session)
-        hydratedFromICloud = fromCloud
         historySyncStatus = .unverified
         lastValidationAttempt = nil
         updateState()
@@ -171,7 +166,6 @@ public final class YTCookieAuth {
             if authenticated {
                 acceptCookies(result.cookies, for: snapshot, verified: true)
                 historySyncStatus = .authenticated
-                lastSyncedAt = Date()
             } else {
                 // Reconciliation above happens before declaring failure, so a
                 // newer iCloud login is never marked failed by an older request.
@@ -248,10 +242,9 @@ public final class YTCookieAuth {
               interactiveSignIn else { return false }
         adoptLatestSession()
         let session = YTCookieSession(cookies: result.cookies, after: current, verified: true)
-        install(session, fromCloud: false)
+        install(session)
         store.publish(session)
         historySyncStatus = .authenticated
-        lastSyncedAt = Date()
         lastValidationAttempt = Date()
         interactiveSignIn = false
         return true
@@ -272,7 +265,7 @@ public final class YTCookieAuth {
         await refreshSignInState()
         // A new empty generation prevents delayed renewals from resurrecting it.
         let signedOut = YTCookieSession(cookies: [], after: current, signedOut: true)
-        install(signedOut, fromCloud: false)
+        install(signedOut)
         store.publish(signedOut)
         clearLegacySharedCookies()
 #if canImport(WebKit)
