@@ -19,10 +19,14 @@ console.log(JSON.stringify(tests
 EOF
 bun "$WORK/dump.ts" > "$WORK/tests.json"
 
-# Live players differ by account and region, so sample a few watch pages.
-LIVE=$(for video in dQw4w9WgXcQ jNQXAC9IVRw 9bZkp7q19f0; do
+# Live players differ by account and region, so sample a few watch pages, in parallel.
+for video in dQw4w9WgXcQ jNQXAC9IVRw 9bZkp7q19f0; do
   curl -s -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15" \
-    "https://www.youtube.com/watch?v=$video" | grep -oE '/s/player/[0-9a-f]+/' | head -1 | cut -d/ -f4
+    "https://www.youtube.com/watch?v=$video" > "$WORK/watch-$video.html" &
+done
+wait
+LIVE=$(for page in "$WORK"/watch-*.html; do
+  grep -oE '/s/player/[0-9a-f]+/' "$page" | head -1 | cut -d/ -f4
 done | sort -u)
 
 cp "$TOOLS/verify.swift" "$WORK/main.swift"
