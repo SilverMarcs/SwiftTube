@@ -12,16 +12,7 @@ struct AVPlayerViewIos: View {
     var body: some View {
         Group {
             if let error = manager.playbackError {
-                ContentUnavailableView {
-                    Label("Can't Play This Video", systemImage: "exclamationmark.triangle.fill")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Retry") {
-                        manager.retryPlayback()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+                PlaybackErrorView(message: error) { manager.retryPlayback() }
             } else if let player = manager.player {
                 AVPlayerIos()
                     .task(id: player.timeControlStatus) {

@@ -33,6 +33,10 @@ struct CathodeApp: App {
         #endif
     }
 
+    private var sharedEnvironment: SharedEnvironment {
+        SharedEnvironment(videoLoader: videoLoader, videoManager: videoManager, store: store, ytAuth: ytAuth)
+    }
+
     private func coldLaunchLoad() async {
         // Warm the cookie-auth singleton from this post-launch task rather than
         // holding it as an App stored property. As a stored property it was
@@ -63,12 +67,7 @@ struct CathodeApp: App {
     private var macOSScene: some Scene {
         Window("Cathode", id: "main") {
             ContentView(selectedTab: $selectedTab)
-                .modifier(SharedEnvironment(
-                    videoLoader: videoLoader,
-                    videoManager: videoManager,
-                    store: store,
-                    ytAuth: ytAuth
-                ))
+                .modifier(sharedEnvironment)
                 .task { await coldLaunchLoad() }
                 // macOS never suspends the app, but googlevideo URLs expire on
                 // the server regardless (~6h) — a player left paused overnight
@@ -88,12 +87,7 @@ struct CathodeApp: App {
     private var macOSPlayerScene: some Scene {
         Window("Media Player", id: "media-player") {
             AVPlayerViewMac()
-                .modifier(SharedEnvironment(
-                    videoLoader: videoLoader,
-                    videoManager: videoManager,
-                    store: store,
-                    ytAuth: ytAuth
-                ))
+                .modifier(sharedEnvironment)
         }
         .restorationBehavior(.disabled)
     }
@@ -103,12 +97,7 @@ struct CathodeApp: App {
     private var iOSScene: some Scene {
         WindowGroup {
             ContentView(selectedTab: $selectedTab)
-                .modifier(SharedEnvironment(
-                    videoLoader: videoLoader,
-                    videoManager: videoManager,
-                    store: store,
-                    ytAuth: ytAuth
-                ))
+                .modifier(sharedEnvironment)
                 .task { await coldLaunchLoad() }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
@@ -130,12 +119,7 @@ struct CathodeApp: App {
     private var tvOSScene: some Scene {
         WindowGroup {
             ContentView(selectedTab: $selectedTab)
-                .modifier(SharedEnvironment(
-                    videoLoader: videoLoader,
-                    videoManager: videoManager,
-                    store: store,
-                    ytAuth: ytAuth
-                ))
+                .modifier(sharedEnvironment)
                 .task { await coldLaunchLoad() }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
