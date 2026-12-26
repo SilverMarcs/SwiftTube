@@ -4,15 +4,11 @@ import AVKit
 struct AVPlayerViewMac: View {
     // TODO: pass vdieo dirtvy to it rathe rthan videomanager.
     @Environment(VideoManager.self) var videoManager
-    @Environment(LibraryStore.self) private var userDefaults
 
     @State private var showDetail = false
 
-    private var upNextBinding: Binding<Bool> {
-        Binding(get: { videoManager.showUpNext }, set: { videoManager.showUpNext = $0 })
-    }
-
     var body: some View {
+        @Bindable var videoManager = videoManager
         Group {
             if videoManager.isSetting {
                 UniversalProgressView()
@@ -42,7 +38,7 @@ struct AVPlayerViewMac: View {
         .overlay {
             SponsorSkipOverlay()
         }
-        .sheet(isPresented: upNextBinding) {
+        .sheet(isPresented: $videoManager.showUpNext) {
             UpNextSheet()
         }
         .ignoresSafeArea()

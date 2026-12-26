@@ -1,10 +1,6 @@
 import SwiftUI
-import SwiftMediaViewer
-import AVKit
 
 struct VideoDetailView<Header: View>: View {
-    @Environment(VideoManager.self) var manager
-    @Environment(\.colorScheme) var colorScheme
     @Environment(\.dismiss) var dismiss
 
     let video: Video
@@ -32,7 +28,7 @@ struct VideoDetailView<Header: View>: View {
     }
 
     private var content: some View {
-        #if os(iOS) || os(visionOS)
+        #if os(iOS)
         VStack(spacing: 0) {
             header
             List {

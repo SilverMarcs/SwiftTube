@@ -11,8 +11,6 @@ enum DescriptionChapterParser {
     /// Per YouTube convention, the first chapter must be at 0:00 — otherwise
     /// the result is not treated as a chapter list.
     static func parse(_ description: String) -> [DescriptionChapter] {
-        guard !description.isEmpty else { return [] }
-
         let pattern = #"(?m)^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s+([^\n]+?)\s*$"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
 
@@ -20,7 +18,7 @@ enum DescriptionChapterParser {
         let matches = regex.matches(in: description, range: NSRange(location: 0, length: nsDescription.length))
 
         var chapters: [DescriptionChapter] = []
-        for match in matches where match.numberOfRanges == 5 {
+        for match in matches {
             let h = match.range(at: 1).location == NSNotFound
                 ? 0
                 : Int(nsDescription.substring(with: match.range(at: 1))) ?? 0

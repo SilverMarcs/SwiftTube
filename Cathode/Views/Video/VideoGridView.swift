@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct VideoGridView<Header: View>: View {
+struct VideoGridView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(YTTVAuthManager.self) private var ytAuth
 
@@ -18,7 +18,6 @@ struct VideoGridView<Header: View>: View {
     /// Called by pull-to-refresh and the toolbar refresh button. When `nil`,
     /// neither affordance is shown.
     var onRefresh: (() async -> Void)? = nil
-    @ViewBuilder var header: () -> Header
 
     /// tvOS uses the vertical grid layout with focus-scaled landscape cards; a
     /// portrait Shorts rail doesn't fit that model, so we never extract there and
@@ -74,8 +73,6 @@ struct VideoGridView<Header: View>: View {
                         if !shorts.isEmpty {
                             ShortsRail(shorts: shorts, onReachEnd: onReachEnd)
                         }
-                        header()
-                            .scenePadding(.horizontal)
                         LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
                             ForEach(mainVideos) { video in
                                 VideoCard(video: video, showChannelLink: showChannelLinkInContextMenu, showsBookmarkIcon: showsBookmarkIcon)
@@ -102,12 +99,6 @@ struct VideoGridView<Header: View>: View {
                             .listRowInsets(.horizontal, 0)
                             .listRowInsets(.vertical, 0)
                     }
-                    header()
-                        #if !os(tvOS)
-                        .listRowSeparator(.hidden)
-                        #endif
-                        .listRowInsets(.horizontal, 0)
-                        .listRowInsets(.vertical, 0)
                     ForEach(mainVideos) { video in
                         VideoCard(video: video, showChannelLink: showChannelLinkInContextMenu, showsBookmarkIcon: showsBookmarkIcon)
                             #if !os(tvOS)
@@ -162,26 +153,5 @@ private struct RefreshableModifier: ViewModifier {
             content
         }
         #endif
-    }
-}
-
-extension VideoGridView where Header == EmptyView {
-    init(
-        videos: [Video],
-        showChannelLinkInContextMenu: Bool = true,
-        showsBookmarkIcon: Bool = true,
-        isGuestAllowed: Bool = false,
-        extractsShorts: Bool = true,
-        onReachEnd: (() -> Void)? = nil,
-        onRefresh: (() async -> Void)? = nil
-    ) {
-        self.videos = videos
-        self.showChannelLinkInContextMenu = showChannelLinkInContextMenu
-        self.showsBookmarkIcon = showsBookmarkIcon
-        self.isGuestAllowed = isGuestAllowed
-        self.extractsShorts = extractsShorts
-        self.onReachEnd = onReachEnd
-        self.onRefresh = onRefresh
-        self.header = { EmptyView() }
     }
 }

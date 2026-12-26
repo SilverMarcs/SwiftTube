@@ -23,7 +23,7 @@ struct VideoChannelSection: View {
                 .listRowInsets(EdgeInsets())
                 #endif
             }
-            #if os(iOS) || os(visionOS)
+            #if os(iOS)
             .listSectionMargins(.top, 0)
             #endif
             .task(id: channelId) {

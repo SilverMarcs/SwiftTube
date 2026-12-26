@@ -1,4 +1,4 @@
-#if !os(iOS)
+#if os(macOS)
 import SwiftUI
 import AVFoundation
 
@@ -100,7 +100,6 @@ struct ShortPlayerView: View {
     }
 }
 
-#if os(macOS)
 private struct PlayerLayerView: NSViewRepresentable {
     let player: AVQueuePlayer?
 
@@ -123,27 +122,4 @@ final class PlayerLayerNSView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
-#else
-private struct PlayerLayerView: UIViewRepresentable {
-    let player: AVQueuePlayer?
-
-    func makeUIView(context: Context) -> PlayerLayerUIView { PlayerLayerUIView() }
-
-    func updateUIView(_ view: PlayerLayerUIView, context: Context) {
-        view.playerLayer.player = player
-    }
-}
-
-final class PlayerLayerUIView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        playerLayer.videoGravity = .resizeAspectFill
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-#endif
 #endif

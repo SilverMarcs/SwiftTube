@@ -39,13 +39,6 @@ struct AVPlayerTvos: UIViewControllerRepresentable {
                 onPlayNext?(next)
             }
         }
-
-        func playerViewController(
-            _ playerViewController: AVPlayerViewController,
-            didReject proposal: AVContentProposal
-        ) {
-            // Leave the finished video on its last frame; user declined the next one.
-        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -127,18 +120,16 @@ struct AVPlayerTvos: UIViewControllerRepresentable {
 
         Task {
             let previewImage = await loadPreviewImage(from: thumbnailURL)
-            await MainActor.run {
-                let proposal = AVContentProposal(
-                    contentTimeForTransition: proposalTime,
-                    title: title,
-                    previewImage: previewImage
-                )
-                proposal.metadata = [makeMetadataItem(.commonIdentifierDescription, value: subtitle)]
-                // Countdown/auto-accept is driven by the proposal VC's
-                // dateOfAutomaticAcceptance, not this interval.
-                proposal.automaticAcceptanceInterval = 0
-                playerItem.nextContentProposal = proposal
-            }
+            let proposal = AVContentProposal(
+                contentTimeForTransition: proposalTime,
+                title: title,
+                previewImage: previewImage
+            )
+            proposal.metadata = [makeMetadataItem(.commonIdentifierDescription, value: subtitle)]
+            // Countdown/auto-accept is driven by the proposal VC's
+            // dateOfAutomaticAcceptance, not this interval.
+            proposal.automaticAcceptanceInterval = 0
+            playerItem.nextContentProposal = proposal
         }
     }
 

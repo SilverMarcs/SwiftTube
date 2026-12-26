@@ -19,7 +19,6 @@ struct PlayVideoButton<Label: View>: View {
             manager.setVideo(video)
             #if os(macOS)
             openWindow(id: "media-player")
-            requestVideoPresentation()
             #else
             Task { @MainActor in
                 requestVideoPresentation()

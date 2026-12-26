@@ -67,7 +67,7 @@ enum TabSelection: String {
         }
     }
 
-    var shortcutKey: String? {
+    var shortcutKey: Character {
         switch self {
         case .home: return "1"
         case .shorts: return "3"

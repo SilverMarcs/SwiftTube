@@ -8,12 +8,7 @@
 import Foundation
 
 enum YouTubeThumbnailResolution: String {
-    case `default` = "default"
-    case medium = "mqdefault"     // 320×180, 16:9 clean
     case hd720 = "hq720"          // 1280×720, 16:9 clean — universally available
-    case high = "hqdefault"       // 480×360, 4:3 with letterbox bars baked in — avoid
-    case standard = "sddefault"   // 640×480, 4:3 with letterbox bars baked in — avoid
-    case maximum = "maxresdefault" // 1280×720+, 16:9 clean but only if uploader supplied a custom thumb
     case shortsPortrait = "oardefault" // 9:16 portrait, Shorts only
 }
 

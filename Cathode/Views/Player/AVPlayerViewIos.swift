@@ -3,13 +3,9 @@ import AVKit
 
 struct AVPlayerViewIos: View {
     @Environment(VideoManager.self) var manager
-    @Environment(VideoLoader.self) private var videoLoader
-
-    private var upNextBinding: Binding<Bool> {
-        Binding(get: { manager.showUpNext }, set: { manager.showUpNext = $0 })
-    }
 
     var body: some View {
+        @Bindable var manager = manager
         Group {
             if let error = manager.playbackError {
                 ContentUnavailableView {
@@ -46,7 +42,7 @@ struct AVPlayerViewIos: View {
                     .environment(\.colorScheme, .dark)
             }
         }
-        .sheet(isPresented: upNextBinding) {
+        .sheet(isPresented: $manager.showUpNext) {
             UpNextSheet()
         }
     }
