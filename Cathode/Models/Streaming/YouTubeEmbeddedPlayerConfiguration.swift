@@ -43,7 +43,7 @@ nonisolated struct YouTubeEmbeddedPlayerConfiguration: Sendable {
         let expression = try NSRegularExpression(pattern: #"ytcfg\.set\s*\(\s*\{"#)
         for match in expression.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
             guard let range = Range(match.range, in: html),
-                  let data = jsonObject(in: html[html.index(before: range.upperBound)...]),
+                  let data = WatchPageTrackingParser.jsonObject(in: html[html.index(before: range.upperBound)...]),
                   let page = try? JSONDecoder().decode(PageConfiguration.self, from: data),
                   page.INNERTUBE_CONTEXT.client.clientName == "WEB_EMBEDDED_PLAYER",
                   let player = page.WEB_PLAYER_CONTEXT_CONFIGS["WEB_PLAYER_CONTEXT_CONFIG_ID_EMBEDDED_PLAYER"],
@@ -62,29 +62,5 @@ nonisolated struct YouTubeEmbeddedPlayerConfiguration: Sendable {
             )
         }
         throw StreamExtractionError.invalidResponse
-    }
-
-    private static func jsonObject(in text: Substring) -> Data? {
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for index in text.indices {
-            let character = text[index]
-            if inString {
-                if escaped { escaped = false }
-                else if character == "\\" { escaped = true }
-                else if character == "\"" { inString = false }
-            } else {
-                switch character {
-                case "\"": inString = true
-                case "{": depth += 1
-                case "}":
-                    depth -= 1
-                    if depth == 0 { return Data(text[...index].utf8) }
-                default: break
-                }
-            }
-        }
-        return nil
     }
 }
