@@ -69,13 +69,19 @@ extension InnerTubeAPI {
         }
     }
 
+    // Compiled once: these run for every tile of every feed page.
+    private static let relativeDateRegex = try! NSRegularExpression(
+        pattern: #"(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago"#
+    )
+    private static let suffixNumberRegex = try! NSRegularExpression(
+        pattern: #"([\d,]+(?:\.\d+)?)\s*([KkMmBb])\b"#
+    )
+
     func parseRelativeDate(_ text: String) -> Date? {
         let stripped = text
             .replacingOccurrences(of: #"^(Streamed|Premiered|Started)\s+"#, with: "", options: .regularExpression)
             .lowercased()
-        let pattern = #"(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: stripped, range: NSRange(stripped.startIndex..., in: stripped)),
+        guard let match = Self.relativeDateRegex.firstMatch(in: stripped, range: NSRange(stripped.startIndex..., in: stripped)),
               let valueRange = Range(match.range(at: 1), in: stripped),
               let unitRange = Range(match.range(at: 2), in: stripped),
               let value = Int(stripped[valueRange])
@@ -97,9 +103,7 @@ extension InnerTubeAPI {
 
     func extractNumber(_ text: String) -> Int? {
         // Suffix path: extract leading decimal + K/M/B multiplier (e.g. "1.5K" → 1500)
-        let pattern = #"([\d,]+(?:\.\d+)?)\s*([KkMmBb])\b"#
-        if let regex = try? NSRegularExpression(pattern: pattern),
-           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        if let match = Self.suffixNumberRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            let numRange = Range(match.range(at: 1), in: text),
            let suffixRange = Range(match.range(at: 2), in: text) {
             let numStr = text[numRange].replacingOccurrences(of: ",", with: "")

@@ -65,6 +65,11 @@ struct VideoGridView: View {
     }
 
     var body: some View {
+        // Filter once per body: each cell's `.task` compares against the last id,
+        // and re-filtering there made a full scroll quadratic.
+        let shorts = self.shorts
+        let mainVideos = self.mainVideos
+        let lastMainId = mainVideos.last?.id
         Group {
             if usesGridLayout {
                 ScrollView {
@@ -77,7 +82,7 @@ struct VideoGridView: View {
                             ForEach(mainVideos) { video in
                                 VideoCard(video: video, showChannelLink: showChannelLinkInContextMenu, showsBookmarkIcon: showsBookmarkIcon)
                                     .task {
-                                        if video.id == mainVideos.last?.id { onReachEnd?() }
+                                        if video.id == lastMainId { onReachEnd?() }
                                     }
                             }
                         }
@@ -107,7 +112,7 @@ struct VideoGridView: View {
                             .listRowInsets(.vertical, 5)
                             .listRowInsets(.horizontal, 10)
                             .task {
-                                if video.id == mainVideos.last?.id { onReachEnd?() }
+                                if video.id == lastMainId { onReachEnd?() }
                             }
                     }
                 }
