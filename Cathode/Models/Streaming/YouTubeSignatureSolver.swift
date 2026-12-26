@@ -109,7 +109,9 @@ nonisolated final class YouTubeSignatureSolver {
     private let context: JSContext
     private let playerJavaScript: String?
     /// Available after the first successful solve, for callers to persist.
-    private(set) var preprocessedPlayer: String?
+    private(set) var preprocessedPlayer: String? {
+        didSet { exposePreprocessedPlayer() }
+    }
 
     init(player: Player, helperScript: String) throws {
         switch player {
@@ -154,6 +156,16 @@ nonisolated final class YouTubeSignatureSolver {
         )
 
         context.evaluateScript(helperScript)
+        exposePreprocessedPlayer()
+    }
+
+    /// Hands the preprocessed player to JavaScript once, as the same string
+    /// object every solve. Re-sending it through JSON each time made the helper
+    /// re-parse and recompile all ~4 MB of it per video; reusing one string
+    /// lets JavaScriptCore reuse the compiled code.
+    private func exposePreprocessedPlayer() {
+        guard let preprocessedPlayer else { return }
+        context.setObject(preprocessedPlayer, forKeyedSubscript: "cathodePreprocessedPlayer" as NSString)
     }
 
     func solve(_ request: SolveRequest) throws -> SolveResponse {
@@ -162,11 +174,12 @@ nonisolated final class YouTubeSignatureSolver {
             Request(type: .signature, challenges: request.signatureInputs),
         ]
         let input: Input
-        if let preprocessedPlayer {
+        if preprocessedPlayer != nil {
+            // `evaluate` attaches `cathodePreprocessedPlayer` in JavaScript.
             input = Input(
                 type: .preprocessedPlayer,
                 player: nil,
-                preprocessedPlayer: preprocessedPlayer,
+                preprocessedPlayer: nil,
                 requests: requests,
                 outputPreprocessed: false
             )
@@ -213,7 +226,15 @@ nonisolated final class YouTubeSignatureSolver {
         let json = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         context.setObject(json, forKeyedSubscript: "cathodeSigningInput" as NSString)
         guard let result = context.evaluateScript(
-            "JSON.stringify(jsc(JSON.parse(cathodeSigningInput)))"
+            """
+            (() => {
+                const input = JSON.parse(cathodeSigningInput);
+                if (input.type === "preprocessed_player") {
+                    input.preprocessed_player = cathodePreprocessedPlayer;
+                }
+                return JSON.stringify(jsc(input));
+            })()
+            """
         ) else {
             throw SolverError.evaluationFailed
         }
