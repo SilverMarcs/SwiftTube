@@ -97,12 +97,29 @@ nonisolated final class YouTubeSignatureSolver {
         category: "YouTubeSignatureSolver"
     )
 
-    private let context: JSContext
-    private let playerJavaScript: String
-    private var preprocessedPlayer: String?
+    /// The player source to solve against. Preprocessing the raw player
+    /// parses all of YouTube's ~3 MB base.js inside JavaScriptCore and takes
+    /// seconds; a preprocessed player from an earlier run solves in a fraction
+    /// of that.
+    enum Player {
+        case raw(String)
+        case preprocessed(String)
+    }
 
-    init(playerJavaScript: String, helperScript: String) throws {
-        self.playerJavaScript = playerJavaScript
+    private let context: JSContext
+    private let playerJavaScript: String?
+    /// Available after the first successful solve, for callers to persist.
+    private(set) var preprocessedPlayer: String?
+
+    init(player: Player, helperScript: String) throws {
+        switch player {
+        case .raw(let javaScript):
+            playerJavaScript = javaScript
+            preprocessedPlayer = nil
+        case .preprocessed(let preprocessed):
+            playerJavaScript = nil
+            preprocessedPlayer = preprocessed
+        }
         guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
             throw SolverError.contextCreationFailed
         }
@@ -153,7 +170,7 @@ nonisolated final class YouTubeSignatureSolver {
                 requests: requests,
                 outputPreprocessed: false
             )
-        } else {
+        } else if let playerJavaScript {
             input = Input(
                 type: .player,
                 player: playerJavaScript,
@@ -161,6 +178,8 @@ nonisolated final class YouTubeSignatureSolver {
                 requests: requests,
                 outputPreprocessed: true
             )
+        } else {
+            throw SolverError.evaluationFailed
         }
 
         let response = try evaluate(input)
