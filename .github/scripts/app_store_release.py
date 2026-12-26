@@ -53,6 +53,9 @@ OPEN_STATES = {
 }
 IN_REVIEW_STATES = {"WAITING_FOR_REVIEW", "IN_REVIEW"}
 METADATA_FIELDS = ("description", "keywords", "marketingUrl", "promotionalText", "supportUrl", "whatsNew")
+# Xcode Cloud and build processing are polled this often. App Store Connect
+# allows 3600 requests an hour, so 15s leaves ample headroom.
+POLL_SECONDS = 15
 
 
 def log(msg):
@@ -270,7 +273,7 @@ def wait_for_run(asc, workflow_id, sha, branch, retry_failed=False):
                 fail(f"Xcode Cloud run {run_id} did not report its source commit")
             log(f"Xcode Cloud run finished: {a.get('completionStatus')}")
             return a.get("completionStatus"), run_id
-        time.sleep(60)
+        time.sleep(POLL_SECONDS)
     fail("Timed out waiting for Xcode Cloud")
 
 
@@ -310,7 +313,7 @@ def wait_for_builds(asc, run_id):
                 b = None
                 break
             log(f"Build {ref['id']} is {state or 'uploading'}; waiting...")
-            time.sleep(60)
+            time.sleep(POLL_SECONDS)
         if not b:
             continue
         platform = pre["attributes"]["platform"]
