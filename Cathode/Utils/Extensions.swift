@@ -1,10 +1,3 @@
-//
-//  Extensions.swift
-//  SwiftTube
-//
-//  Created by Zabir Raihan on 27/09/2025.
-//
-
 import Foundation
 
 extension Array where Element == Video {

@@ -1,11 +1,5 @@
-//
-//  UpNextProposalViewController.swift
-//  Cathode
-//
-//  The tvOS "Up Next" card shown at the end of a video. Modeled on FinStream's
-//  NextEpisodeProposalViewController — same AVKit content-proposal mechanism —
-//  but presents a single related YouTube video instead of a series episode.
-//
+// The tvOS "Up Next" card shown at the end of a video, built on AVKit's
+// content-proposal mechanism for a single related YouTube video.
 
 import SwiftUI
 import AVKit

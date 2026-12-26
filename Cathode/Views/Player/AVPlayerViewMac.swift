@@ -2,7 +2,7 @@ import SwiftUI
 import AVKit
 
 struct AVPlayerViewMac: View {
-    // TODO: pass vdieo dirtvy to it rathe rthan videomanager.
+    // TODO: pass the video in directly rather than reading it from VideoManager.
     @Environment(VideoManager.self) var videoManager
     @Environment(LibraryStore.self) private var userDefaults
 

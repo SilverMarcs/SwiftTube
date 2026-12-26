@@ -1,8 +1,3 @@
-//
-//  AppCommands.swift
-//  SwiftTube
-//
-
 import SwiftUI
 
 struct AppCommands: Commands {

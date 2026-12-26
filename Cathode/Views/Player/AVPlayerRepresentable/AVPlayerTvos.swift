@@ -12,10 +12,9 @@ struct AVPlayerTvos: UIViewControllerRepresentable {
     private static let skipSponsorActionId = UIAction.Identifier("cathode.skipSponsor")
     private static let bookmarkActionId = UIAction.Identifier("cathode.toggleBookmark")
 
-    /// Delegate bridge for the native "Up Next" content proposal. Modeled on the
-    /// same AVKit mechanism FinStream uses, but the proposal is timed to the end
-    /// of the current video (see `updateContentProposal`) rather than a
-    /// credits/offset lead-in.
+    /// Delegate bridge for the native "Up Next" content proposal. The proposal is
+    /// timed to the end of the current video (see `updateContentProposal`) rather
+    /// than a credits/offset lead-in.
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
         var lastNextVideoID: String?
         var pendingNextVideo: Video?

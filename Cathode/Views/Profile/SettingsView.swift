@@ -1,10 +1,3 @@
-//
-//  SettingsView.swift
-//  SwiftTube
-//
-//  Created by Zabir Raihan on 15/10/2025.
-//
-
 import SwiftUI
 import SwiftMediaViewer
 

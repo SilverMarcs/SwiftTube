@@ -1,10 +1,3 @@
-//
-//  ContentView.swift
-//  SwiftTube
-//
-//  Created by Zabir Raihan on 27/09/2025.
-//
-
 import SwiftUI
 import AVFoundation
 

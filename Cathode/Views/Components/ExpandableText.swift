@@ -1,10 +1,3 @@
-//
-//  ExpandableText.swift
-//  SwiftTube
-//
-//  Created by Zabir Raihan on 28/09/2025.
-//
-
 import SwiftUI
 
 struct ExpandableText: View {

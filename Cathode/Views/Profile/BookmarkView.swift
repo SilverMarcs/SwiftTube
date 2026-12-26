@@ -1,10 +1,3 @@
-//
-//  BookmarkView.swift
-//  SwiftTube
-//
-//  Created by Zabir Raihan on 29/09/2025.
-//
-
 import SwiftUI
 
 struct BookmarkView: View {

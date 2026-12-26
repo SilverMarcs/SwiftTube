@@ -1,14 +1,7 @@
-//
-//  YTTVSignInView.swift
-//  Cathode
-//
-//  Sign-in UI for the YouTube TV device-code OAuth flow.
-//  Replaces the easter-egg-gated Google OAuth SignInView for the rewrite.
-//
-
 import SwiftUI
 import SwiftMediaViewer
 
+/// Sign-in UI for the YouTube TV device-code OAuth flow.
 struct YTTVSignInView: View {
     @Environment(YTTVAuthManager.self) private var auth
     @State private var showSignOutConfirmation = false
