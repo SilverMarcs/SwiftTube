@@ -102,8 +102,7 @@ extension InnerTubeAPI {
                         if let v = parseVideoRenderer(renderer) { videos.append(v) }
                     } else if let renderer = dict["playlistVideoRenderer"] as? [String: Any] {
                         // WEB browse response for VL<playlistId> — playlist video items
-                        // BUG-012 fix: use parsePlaylistVideoRenderer instead of parseVideoRenderer
-                        // so shortBylineText/shortViewCountText fields are read correctly.
+                        // Needs its own parser: these items use shortBylineText/shortViewCountText.
                         if let v = parsePlaylistVideoRenderer(renderer) { videos.append(v) }
                     } else if let renderer = dict["lockupViewModel"] as? [String: Any] {
                         // WEB home v2 (LockupItem in Android) — lockupViewModel
@@ -300,7 +299,7 @@ extension InnerTubeAPI {
             channelAvatarURL: channelAvatarURL(in: tileMetadata),
             duration: duration,
             viewCount: {
-                // BUG-011 fix: extract viewCount from tileMetadata lines instead of hardcoding nil.
+                // viewCount from tileMetadata lines.
                 // The second line (index 1) typically contains "N views" or compact "1.2K views".
                 guard let lines = tileMetadata?["lines"] as? [[String: Any]] else { return nil }
                 for line in lines.dropFirst() {
@@ -396,7 +395,7 @@ extension InnerTubeAPI {
             id: videoId, title: title, channelTitle: channelTitle, channelId: channelId,
             channelAvatarURL: channelAvatarURL(in: lockupMeta?["image"]),
             viewCount: {
-                // BUG-011 fix: extract viewCount from contentMetadataViewModel metadataRows.
+                // viewCount from contentMetadataViewModel metadataRows.
                 // Row index 1 (second row) often contains "N views" or compact count.
                 for row in metaRows.dropFirst() {
                     guard let parts = row["metadataParts"] as? [[String: Any]] else { continue }
@@ -445,7 +444,7 @@ extension InnerTubeAPI {
         return Video(
             id: videoId, title: title, channelTitle: channelTitle, channelId: channelId,
             viewCount: {
-                // BUG-011 fix: extract viewCount from viewCountText (runs or simpleText).
+                // viewCount from viewCountText (runs or simpleText).
                 let vcText = (r["viewCountText"] as? [String: Any]).flatMap { extractText($0) }
                 return vcText.flatMap { extractNumber($0) }
             }(),
@@ -481,7 +480,7 @@ extension InnerTubeAPI {
         let duration = lengthText.flatMap { parseDuration($0) }
 
         let viewCountText = (r["viewCountText"] as? [String: Any]).flatMap { extractText($0) }
-            // BUG-014 fix: fall back to shortViewCountText when viewCountText is absent (some locales/auth configs).
+            // Fall back to shortViewCountText when viewCountText is absent (some locales/auth configs).
             ?? (r["shortViewCountText"] as? [String: Any]).flatMap { extractText($0) }
         let viewCount = viewCountText.flatMap { extractNumber($0) }
             // Further fallback: direct integer field (rare, but present in some compact API responses).
@@ -571,7 +570,7 @@ extension InnerTubeAPI {
         )
     }
 
-    // MARK: – WEB playlistVideoRenderer parser (BUG-012 fix)
+    // MARK: – WEB playlistVideoRenderer parser
     // Playlist video items use shortBylineText/shortViewCountText instead of
     // ownerText/viewCountText which parseVideoRenderer expects.
     private func parsePlaylistVideoRenderer(_ r: [String: Any]) -> Video? {

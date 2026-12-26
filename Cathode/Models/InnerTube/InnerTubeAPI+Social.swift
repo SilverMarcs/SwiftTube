@@ -305,9 +305,4 @@ extension InnerTubeAPI {
         }
         return nil
     }
-
-    // MARK: - Private: parseVideoRenderer passthrough
-    // Social parsers (parseRelatedVideos) call parseVideoRenderer which lives in
-    // InnerTubeAPI+VideoRenderers.swift. Because both files declare extensions on the
-    // same actor, Swift resolves the call correctly at compile time.
 }
