@@ -10,24 +10,20 @@ enum PlayerMetadataBuilder {
 
     // MARK: - External Metadata
 
-    /// Mirrors FinStream's BaseItemDto+Metadata pattern: artwork first so the
-    /// Info pane has its dominant image, then title/subtitle/description and
-    /// supporting fields. Redundancy across common/quickTime/iTunes spaces is
-    /// intentional — Now Playing strip, Info pane, and AirPlay receivers each
-    /// read different keys.
+    /// Artwork goes first so the Info pane has its dominant image, then
+    /// title/subtitle/description and supporting fields. Redundancy across
+    /// common/quickTime/iTunes spaces is intentional — Now Playing strip, Info
+    /// pane, and AirPlay receivers each read different keys.
     static func externalMetadata(for video: Video) async -> [AVMetadataItem] {
         var metadata: [AVMetadataItem] = []
 
-        // Artwork — load first so it's the dominant image in the Info pane.
         if let data = await loadArtwork(from: video.thumbnailURL) {
             metadata.append(makeArtworkItem(data))
         }
 
-        // Title
         metadata.append(makeItem(.commonIdentifierTitle, video.title))
         metadata.append(makeItem(.quickTimeMetadataTitle, video.title))
 
-        // Subtitle (channel name)
         metadata.append(makeItem(.iTunesMetadataTrackSubTitle, video.channelTitle))
         metadata.append(makeItem(.commonIdentifierArtist, video.channelTitle))
 
@@ -38,7 +34,6 @@ enum PlayerMetadataBuilder {
             metadata.append(makeItem(.iTunesMetadataDescription, description))
         }
 
-        // Upload date
         if let publishedAt = video.publishedAt {
             let iso = ISO8601DateFormatter().string(from: publishedAt)
             metadata.append(makeItem(.commonIdentifierCreationDate, iso))
@@ -48,7 +43,6 @@ enum PlayerMetadataBuilder {
             metadata.append(makeItem(.iTunesMetadataReleaseDate, yearFormatter.string(from: publishedAt)))
         }
 
-        // Publisher → channel
         metadata.append(makeItem(.commonIdentifierPublisher, video.channelTitle))
         metadata.append(makeItem(.iTunesMetadataPublisher, video.channelTitle))
 
