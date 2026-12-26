@@ -6,12 +6,7 @@ extension InnerTubeAPI {
 
     public func fetchChannel(channelId: String) async throws -> (channel: Channel, videos: VideoGroup) {
         // @handle strings are not valid browseIds — resolve to the real UC… channel ID first.
-        let resolvedId: String
-        if channelId.hasPrefix("@") {
-            resolvedId = try await resolveChannelHandle(channelId)
-        } else {
-            resolvedId = channelId
-        }
+        let resolvedId = try await channelId.hasPrefix("@") ? resolveChannelHandle(channelId) : channelId
         var body = makeBody(client: webClientContext)
         body["browseId"] = resolvedId
         let data = try await post(endpoint: "browse", body: body)
@@ -30,12 +25,7 @@ extension InnerTubeAPI {
     /// Lightweight channel header fetch (avatar + subscriber count + description),
     /// without loading the video grid. Uses the About tab params.
     public func fetchChannelInfo(channelId: String) async throws -> Channel {
-        let resolvedId: String
-        if channelId.hasPrefix("@") {
-            resolvedId = try await resolveChannelHandle(channelId)
-        } else {
-            resolvedId = channelId
-        }
+        let resolvedId = try await channelId.hasPrefix("@") ? resolveChannelHandle(channelId) : channelId
         var body = makeBody(client: webClientContext)
         body["browseId"] = resolvedId
         body["params"] = "EgVhYm91dA=="  // About tab — header only, no video grid
