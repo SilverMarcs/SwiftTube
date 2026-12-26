@@ -16,14 +16,11 @@ actor YouTubePlayerURLSigner {
     }
 
     enum SigningError: LocalizedError {
-        case unsupportedPlatform
         case invalidPlayerResponse
         case missingSolution
 
         var errorDescription: String? {
             switch self {
-            case .unsupportedPlatform:
-                "YouTube URL signing is unavailable on this platform."
             case .invalidPlayerResponse:
                 "YouTube returned an invalid player script."
             case .missingSolution:
@@ -34,11 +31,9 @@ actor YouTubePlayerURLSigner {
 
     private let session: URLSession
     private let scripts: YouTubeSolverScriptStore
-#if canImport(JavaScriptCore)
     private var cachedPlayer: (url: URL, javaScript: String)?
     private var cachedSolver: (playerURL: URL, scriptVersion: Int, solver: YouTubeSignatureSolver)?
     private var failedSolvers: Set<String> = []
-#endif
 
     init(
         session: URLSession = YouTubeMediaTransport.session,
@@ -57,7 +52,6 @@ actor YouTubePlayerURLSigner {
         guard !nInputs.isEmpty || !signatureInputs.isEmpty else {
             return challenges.map(\.url)
         }
-#if canImport(JavaScriptCore)
         let response = try await solve(
             .init(nInputs: Array(Set(nInputs)), signatureInputs: Array(Set(signatureInputs))),
             playerJavaScriptURL: playerJavaScriptURL
@@ -100,9 +94,6 @@ actor YouTubePlayerURLSigner {
             }
             return url
         }
-#else
-        throw SigningError.unsupportedPlatform
-#endif
     }
 
     private static func nChallenge(in url: URL) -> String? {
@@ -119,7 +110,6 @@ actor YouTubePlayerURLSigner {
         return pathComponents[pathComponents.index(after: nIndex)]
     }
 
-#if canImport(JavaScriptCore)
     /// Tries the newest helper first, then the bundled one, then whatever the
     /// solver host has published since, so a broken player only blocks
     /// playback until a fixed helper is uploaded.
@@ -197,5 +187,4 @@ actor YouTubePlayerURLSigner {
         cachedPlayer = (playerJavaScriptURL, javaScript)
         return javaScript
     }
-#endif
 }

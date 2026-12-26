@@ -43,7 +43,7 @@ actor YouTubeStreamExtractor {
         let videoId: String
         let contentCheckOk = true
         let racyCheckOk = true
-        let playbackContext: PlaybackContext?
+        let playbackContext: PlaybackContext
 
         struct Context: Encodable {
             let client: ClientContext
@@ -105,7 +105,6 @@ actor YouTubeStreamExtractor {
                 struct AudioTrack: Decodable, Sendable {
                     let displayName: String
                     let id: String
-                    let audioIsDefault: Bool?
                     let isAutoDubbed: Bool?
                 }
             }
@@ -178,14 +177,6 @@ actor YouTubeStreamExtractor {
     ) {
         self.session = session
         self.urlSigner = urlSigner ?? .shared
-    }
-
-    /// Returns the current web-player context used by authenticated tracking
-    /// requests as well as stream extraction. Keeping both paths on the same
-    /// STS and visitor context avoids successful `/player` responses that omit
-    /// `playbackTracking` entirely.
-    func watchBootstrap(for videoID: String) async throws -> WatchBootstrap {
-        try await Self.fetchWatchBootstrap(videoID: videoID, session: session)
     }
 
     @MainActor
@@ -312,16 +303,7 @@ actor YouTubeStreamExtractor {
                 streamsByIdentity[identity] = streamsByIdentity[identity] ?? stream
             }
             let streams = Array(streamsByIdentity.values)
-            let hasAdaptiveVideo = streams.contains { $0.includesVideo && !$0.includesAudio }
-            let hasAdaptiveAudio = streams.contains { $0.includesAudio && !$0.includesVideo }
-            if nativeHLS != nil || (hasAdaptiveVideo && hasAdaptiveAudio) {
-                return YouTubeStreamExtraction(
-                    streams: streams,
-                    nativeHLS: nativeHLS,
-                    details: response.videoDetails
-                )
-            }
-            if !streams.isEmpty {
+            if nativeHLS != nil || !streams.isEmpty {
                 return YouTubeStreamExtraction(
                     streams: streams,
                     nativeHLS: nativeHLS,
@@ -352,19 +334,16 @@ actor YouTubeStreamExtractor {
     private static func fetch(
         videoID: String,
         client: Client,
-        bootstrap: WatchBootstrap?,
+        bootstrap: WatchBootstrap,
         authentication: PlayerAuthentication,
         session: URLSession
     ) async throws -> PlayerResponse {
-        let endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!
         let embedded = client.kind == .authenticatedEmbedded
             ? try await fetchEmbeddedConfiguration(videoID: videoID, authentication: authentication, session: session)
             : nil
         let clientVersion = embedded?.clientVersion ?? client.version
-        let visitorData = embedded?.visitorData ?? bootstrap?.visitorData
-        guard let url = URL(string: endpoint) else {
-            throw StreamExtractionError.invalidResponse
-        }
+        let visitorData = embedded?.visitorData ?? bootstrap.visitorData
         let context = PlayerRequest.ClientContext(
             clientName: client.name,
             clientVersion: clientVersion,
@@ -379,10 +358,10 @@ actor YouTubeStreamExtractor {
         let payload = PlayerRequest(
             context: .init(client: context, thirdParty: embedded?.thirdParty),
             videoId: videoID,
-            playbackContext: bootstrap.map {
-                .init(contentPlaybackContext: .init(signatureTimestamp: $0.signatureTimestamp,
-                                                   encryptedHostFlags: embedded?.encryptedHostFlags))
-            }
+            playbackContext: .init(contentPlaybackContext: .init(
+                signatureTimestamp: bootstrap.signatureTimestamp,
+                encryptedHostFlags: embedded?.encryptedHostFlags
+            ))
         )
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -391,19 +370,13 @@ actor YouTubeStreamExtractor {
         request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(client.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
-        switch authentication {
-        case .cookie(let cookieAuthentication):
-            request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-            request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
+        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
+        if case .cookie(let cookieAuthentication) = authentication {
             request.setValue(cookieAuthentication.authorization, forHTTPHeaderField: "Authorization")
             request.setValue(cookieAuthentication.cookies, forHTTPHeaderField: "Cookie")
-        case .none:
-            request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-            request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
         }
-        if let visitorData {
-            request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
-        }
+        request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
         request.httpBody = try JSONEncoder().encode(payload)
 
         let (data, response) = try await session.data(for: request)
@@ -423,10 +396,10 @@ actor YouTubeStreamExtractor {
         authentication: PlayerAuthentication,
         session: URLSession
     ) async throws -> YouTubeEmbeddedPlayerConfiguration {
-        guard case .cookie(let authentication) = authentication,
-              var components = URLComponents(string: "https://www.youtube.com/embed/") else {
+        guard case .cookie(let authentication) = authentication else {
             throw StreamExtractionError.invalidResponse
         }
+        var components = URLComponents(string: "https://www.youtube.com/embed/")!
         components.path += videoID
         components.queryItems = [URLQueryItem(name: "html5", value: "1")]
         guard let url = components.url else { throw StreamExtractionError.invalidResponse }
@@ -466,11 +439,9 @@ actor YouTubeStreamExtractor {
     private static func fetchWatchBootstrap(
         videoID: String,
         session: URLSession,
-        cookies: String? = nil
+        cookies: String?
     ) async throws -> WatchBootstrap {
-        guard var components = URLComponents(string: "https://www.youtube.com/watch") else {
-            throw StreamExtractionError.invalidResponse
-        }
+        var components = URLComponents(string: "https://www.youtube.com/watch")!
         components.queryItems = [
             URLQueryItem(name: "v", value: videoID),
             URLQueryItem(name: "hl", value: "en"),
@@ -571,7 +542,6 @@ actor YouTubeStreamExtractor {
             url: resolvedURL,
             clientKind: client.kind,
             itag: format.itag,
-            mediaKind: isAudio ? .audio : .video,
             codecs: codecs,
             bitrate: format.bitrate ?? 0,
             height: format.height,
@@ -582,7 +552,6 @@ actor YouTubeStreamExtractor {
                 YouTubeAudioTrackMetadata(
                     id: $0.id,
                     displayName: $0.displayName,
-                    isDefault: $0.audioIsDefault ?? false,
                     isAutoDubbed: $0.isAutoDubbed ?? false
                 )
             },

@@ -1,5 +1,4 @@
 import Foundation
-#if canImport(JavaScriptCore)
 @preconcurrency import JavaScriptCore
 import OSLog
 
@@ -12,7 +11,6 @@ nonisolated final class YouTubeSignatureSolver {
         case contextCreationFailed
         case evaluationFailed
         case resultConversionFailed
-        case encodingFailed
         case decodingFailed(Error)
         case challengeFailed(type: String, message: String)
 
@@ -24,8 +22,6 @@ nonisolated final class YouTubeSignatureSolver {
                 "The YouTube signing script could not be evaluated."
             case .resultConversionFailed:
                 "The YouTube signing result was invalid."
-            case .encodingFailed:
-                "The YouTube signing request could not be encoded."
             case .decodingFailed(let error):
                 "The YouTube signing result could not be decoded: \(error.localizedDescription)"
             case .challengeFailed(let type, let message):
@@ -44,17 +40,17 @@ nonisolated final class YouTubeSignatureSolver {
         let signatureValues: [String: String]
     }
 
-    private struct Request: Codable {
+    private struct Request: Encodable {
         let type: RequestType
         let challenges: [String]
 
-        enum RequestType: String, Codable {
+        enum RequestType: String, Encodable {
             case n
             case signature = "sig"
         }
     }
 
-    private struct Input: Codable {
+    private struct Input: Encodable {
         let type: PlayerType
         let player: String?
         let preprocessedPlayer: String?
@@ -69,19 +65,19 @@ nonisolated final class YouTubeSignatureSolver {
             case outputPreprocessed = "output_preprocessed"
         }
 
-        enum PlayerType: String, Codable {
+        enum PlayerType: String, Encodable {
             case player
             case preprocessedPlayer = "preprocessed_player"
         }
     }
 
-    private struct Response: Codable {
-        struct Item: Codable {
+    private struct Response: Decodable {
+        struct Item: Decodable {
             let type: ItemType
             let data: [String: String]?
             let error: String?
 
-            enum ItemType: String, Codable {
+            enum ItemType: String, Decodable {
                 case result
                 case error
             }
@@ -195,10 +191,7 @@ nonisolated final class YouTubeSignatureSolver {
     }
 
     private func evaluate(_ input: Input) throws -> Response {
-        let encoded = try JSONEncoder().encode(input)
-        guard let json = String(data: encoded, encoding: .utf8) else {
-            throw SolverError.encodingFailed
-        }
+        let json = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         context.setObject(json, forKeyedSubscript: "cathodeSigningInput" as NSString)
         guard let result = context.evaluateScript(
             "JSON.stringify(jsc(JSON.parse(cathodeSigningInput)))"
@@ -208,15 +201,11 @@ nonisolated final class YouTubeSignatureSolver {
         guard let output = result.toString() else {
             throw SolverError.resultConversionFailed
         }
-        guard let data = output.data(using: .utf8) else {
-            throw SolverError.encodingFailed
-        }
         do {
-            return try JSONDecoder().decode(Response.self, from: data)
+            return try JSONDecoder().decode(Response.self, from: Data(output.utf8))
         } catch {
             Self.logger.error("Invalid signing response: \(output, privacy: .private(mask: .hash))")
             throw SolverError.decodingFailed(error)
         }
     }
 }
-#endif

@@ -3,7 +3,6 @@ import Foundation
 nonisolated struct YouTubeAudioTrackMetadata: Sendable {
     let id: String
     let displayName: String
-    let isDefault: Bool
     let isAutoDubbed: Bool
 
     var primaryLanguageCode: String? {

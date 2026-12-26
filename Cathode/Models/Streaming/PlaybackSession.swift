@@ -12,18 +12,9 @@ struct PlaybackSession {
         case paused
     }
 
-    enum LoadReason {
-        case initial
-        case strategyFallback
-        case manualRetry
-        case expirationRefresh
-        case manifestRecovery
-        case foregroundRecovery
-    }
-
     enum Phase {
-        case resolving(LoadReason)
-        case installing(LoadReason)
+        case resolving
+        case installing
         case ready
         case failed(PlaybackFailure)
 
@@ -48,13 +39,13 @@ struct PlaybackSession {
 
     init(videoID: String, autoPlay: Bool) {
         self.videoID = videoID
-        phase = .resolving(.initial)
+        phase = .resolving
         intent = autoPlay ? .playing : .paused
     }
 
-    mutating func beginLoad(reason: LoadReason) -> PlaybackLoadToken {
+    mutating func beginLoad() -> PlaybackLoadToken {
         loadID = UUID()
-        phase = .resolving(reason)
+        phase = .resolving
         itemReachedReady = false
         installationCompleted = false
         return currentToken

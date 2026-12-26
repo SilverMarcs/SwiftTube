@@ -3,20 +3,12 @@ import Foundation
 nonisolated struct YouTubeStream: Sendable {
     enum ClientKind: Hashable, Sendable {
         case visionOS
-        case authenticatedTV
         case authenticatedEmbedded
-        case authenticatedWebSafari
-    }
-
-    enum MediaKind: Sendable {
-        case audio
-        case video
     }
 
     let url: URL
     let clientKind: ClientKind
     let itag: Int
-    let mediaKind: MediaKind
     let codecs: [String]
     let bitrate: Int
     let height: Int?

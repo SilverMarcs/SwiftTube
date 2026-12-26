@@ -10,8 +10,4 @@ struct PlaybackPositionState {
         guard value.isFinite, value >= 0 else { return }
         seconds = value
     }
-
-    mutating func reset() {
-        seconds = nil
-    }
 }

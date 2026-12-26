@@ -87,10 +87,8 @@ nonisolated enum PlaybackSourceSelector {
         switch clientKind {
         case .visionOS:
             0
-        case .authenticatedTV:
+        case .authenticatedEmbedded:
             1
-        case .authenticatedEmbedded, .authenticatedWebSafari:
-            2
         }
     }
 }

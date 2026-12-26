@@ -10,7 +10,6 @@ nonisolated struct PlaybackSource: Sendable {
     let url: URL
     let expiresAt: Date?
     let kind: Kind
-    let httpUserAgent: String?
     let strategy: PlaybackStrategy?
     /// Metadata from the same `/player` response the media came from.
     let details: PlayerVideoDetails?
@@ -24,21 +23,20 @@ nonisolated struct PlaybackSource: Sendable {
     }
 
     private init(
-        url: URL, expiresAt: Date?, kind: Kind, httpUserAgent: String?,
+        url: URL, expiresAt: Date?, kind: Kind,
         manifestLease: HLSManifestLease?, strategy: PlaybackStrategy? = nil,
         details: PlayerVideoDetails? = nil
     ) {
         self.url = url
         self.expiresAt = expiresAt
         self.kind = kind
-        self.httpUserAgent = httpUserAgent
         self.manifestLease = manifestLease
         self.strategy = strategy
         self.details = details
     }
 
     func using(_ strategy: PlaybackStrategy, details: PlayerVideoDetails?) -> Self {
-        Self(url: url, expiresAt: expiresAt, kind: kind, httpUserAgent: httpUserAgent,
+        Self(url: url, expiresAt: expiresAt, kind: kind,
              manifestLease: manifestLease, strategy: strategy, details: details)
     }
 
@@ -47,35 +45,15 @@ nonisolated struct PlaybackSource: Sendable {
             url: url,
             expiresAt: expiresAt,
             kind: .progressive,
-            httpUserAgent: nil,
             manifestLease: nil
         )
     }
 
-    static func nativeHLS(
-        url: URL,
-        expiresAt: Date,
-        httpUserAgent: String?
-    ) -> PlaybackSource {
-        PlaybackSource(
-            url: url,
-            expiresAt: expiresAt,
-            kind: .nativeHLS,
-            httpUserAgent: httpUserAgent,
-            manifestLease: nil
-        )
-    }
-
-    static func nativeHLS(
-        lease: HLSManifestLease,
-        expiresAt: Date,
-        httpUserAgent: String?
-    ) -> PlaybackSource {
+    static func nativeHLS(lease: HLSManifestLease, expiresAt: Date) -> PlaybackSource {
         PlaybackSource(
             url: lease.url,
             expiresAt: expiresAt,
             kind: .nativeHLS,
-            httpUserAgent: httpUserAgent,
             manifestLease: lease
         )
     }
@@ -85,7 +63,6 @@ nonisolated struct PlaybackSource: Sendable {
             url: lease.url,
             expiresAt: expiresAt,
             kind: .adaptiveHLS,
-            httpUserAgent: nil,
             manifestLease: lease
         )
     }

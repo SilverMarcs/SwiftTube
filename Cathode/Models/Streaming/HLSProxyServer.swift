@@ -822,15 +822,11 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         _ conn: NWConnection,
         status: String,
         contentType: String?,
-        body: Data,
-        additionalHeaders: [String: String] = [:]
+        body: Data
     ) {
         var header = "HTTP/1.1 \(status)\r\n"
         if let contentType {
             header += "Content-Type: \(contentType)\r\n"
-        }
-        for (name, value) in additionalHeaders {
-            header += "\(name): \(value)\r\n"
         }
         header += "Content-Length: \(body.count)\r\n"
         header += "Accept-Ranges: bytes\r\n"
