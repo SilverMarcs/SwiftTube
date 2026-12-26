@@ -39,8 +39,6 @@ struct VideoCommentsView: View {
                 comments = page.comments
                 nextPageToken = page.nextPageToken
                 hasLoaded = true
-            } catch APIError.commentsDisabled {
-                hasLoaded = true
             } catch is CancellationError {
                 // View was removed before fetch finished — leave state alone.
             } catch let urlError as URLError where urlError.code == .cancelled {

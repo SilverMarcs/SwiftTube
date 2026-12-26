@@ -1,34 +1,10 @@
 import Foundation
 
-// MARK: - Social interaction endpoints (like/dislike, next, comments)
+// MARK: - Social interaction endpoints (Watch Later, subscriptions, next, comments)
 
 extension InnerTubeAPI {
 
-    // MARK: - Like / Dislike
-
-    /// Sends a like for the given video (requires authentication).
-    /// Mirrors Android's `LikeDislikePresenter` → `PostVideoAction.LIKE`.
-    public func like(videoId: String) async throws {
-        var body = makeBody(client: tvClientContext)
-        body["target"] = ["videoId": videoId]
-        _ = try await postTV(endpoint: "like/like", body: body)
-    }
-
-    /// Sends a dislike for the given video (requires authentication).
-    /// Mirrors Android's `LikeDislikePresenter` → `PostVideoAction.DISLIKE`.
-    public func dislike(videoId: String) async throws {
-        var body = makeBody(client: tvClientContext)
-        body["target"] = ["videoId": videoId]
-        _ = try await postTV(endpoint: "like/dislike", body: body)
-    }
-
-    /// Removes any existing like or dislike for the given video (requires authentication).
-    /// Mirrors Android's `LikeDislikePresenter` → `PostVideoAction.REMOVE_LIKE`.
-    public func removeLike(videoId: String) async throws {
-        var body = makeBody(client: tvClientContext)
-        body["target"] = ["videoId": videoId]
-        _ = try await postTV(endpoint: "like/removelike", body: body)
-    }
+    // MARK: - Watch Later
 
     /// Adds a video to the authenticated user's Watch Later playlist (id "WL").
     /// Uses the TVHTML5 client's `browse_edit_playlist` endpoint with ACTION_ADD_VIDEO,
@@ -72,31 +48,18 @@ extension InnerTubeAPI {
         _ = try await postTV(endpoint: "subscription/unsubscribe", body: body)
     }
 
-    /// Sends a feed feedback signal to YouTube.
-    /// Used for "Not interested", "Don't like this video", and "Don't recommend channel" —
-    /// all three actions share this endpoint and differ only in their `feedbackToken`.
-    /// Tokens are parsed from `videoRenderer.menu.menuRenderer.items` in the feed response.
-    /// Requires authentication.
-    public func sendFeedback(token: String) async throws {
-        var body = makeBody(client: tvClientContext)
-        body["feedbackTokens"] = [token]
-        _ = try await postTV(endpoint: "feedback", body: body)
-    }
-
     // MARK: - Next (related videos / SuggestionsController equivalent)
 
-    /// Fetches related/suggested videos and the current like status for a video.
+    /// Fetches related/suggested videos for a video.
     /// When authenticated, uses TVHTML5 on youtubei.googleapis.com so the Bearer
-    /// token is accepted and the response includes the user's current like state.
-    /// Without auth, falls back to the WEB client (like status will be .none).
-    /// Mirrors Android's SuggestionsController + LikeDislikePresenter.
+    /// token is accepted; without auth, falls back to the WEB client.
     public func fetchNextInfo(videoId: String) async throws -> NextInfo {
         let isAuth = authToken != nil
         var tvBody = makeBody(client: isAuth ? tvClientContext : webClientContext)
         tvBody["videoId"] = videoId
 
         if isAuth {
-            // TV client (/next) returns like status + related but omits
+            // TV client (/next) returns related videos but omits
             // engagementPanels (where chapters live). Make a second sequential
             // WEB /next call to extract chapters — no auth needed.
             // (async let cannot be used here: [String:Any] is not Sendable in Swift 6.)
@@ -105,14 +68,13 @@ extension InnerTubeAPI {
             let tvData  = try await postTV(endpoint: "next", body: tvBody)
             let webData = try await post(endpoint: "next", body: webBody)
             let videos   = parseRelatedVideos(from: tvData)
-            let status   = parseLikeStatus(from: tvData)
             let chapters = parseChapters(from: webData)
-            return NextInfo(relatedVideos: videos, likeStatus: status, chapters: chapters)
+            return NextInfo(relatedVideos: videos, chapters: chapters)
         } else {
             let data     = try await post(endpoint: "next", body: tvBody)
             let videos   = parseRelatedVideos(from: data)
             let chapters = parseChapters(from: data)
-            return NextInfo(relatedVideos: videos, likeStatus: .none, chapters: chapters)
+            return NextInfo(relatedVideos: videos, chapters: chapters)
         }
     }
 
@@ -134,17 +96,11 @@ extension InnerTubeAPI {
         guard let token = parseCommentsContinuationToken(from: nextData) else {
             return CommentsPage(comments: [], nextPageToken: nil)
         }
-        let page = try await fetchCommentsPage(continuationToken: token)
-        return page
+        return try await fetchMoreComments(continuationToken: token)
     }
 
     /// Fetches the next page of comments using a continuation token from a prior `CommentsPage`.
     public func fetchMoreComments(continuationToken: String) async throws -> CommentsPage {
-        let page = try await fetchCommentsPage(continuationToken: continuationToken)
-        return page
-    }
-
-    private func fetchCommentsPage(continuationToken: String) async throws -> CommentsPage {
         let body = makeBody(client: webClientContext, continuationToken: continuationToken)
         let data = try await post(endpoint: "next", body: body)
         let page = CommentPageParser.parse(data)
@@ -152,46 +108,6 @@ extension InnerTubeAPI {
     }
 
     // MARK: - Private social parsers
-
-    /// Parses the user's current like/dislike state from a `/next` response.
-    ///
-    /// Handles two layouts:
-    /// - WEB client: `videoPrimaryInfoRenderer.likeStatus` → string "LIKE" / "DISLIKE" / "INDIFFERENT"
-    /// - TV/WEB client: `segmentedLikeDislikeButtonRenderer.{like,dislike}Button.toggleButtonRenderer.isToggled`
-    private func parseLikeStatus(from json: [String: Any]) -> LikeStatus {
-        var found: LikeStatus? = nil
-        func walk(_ obj: Any, depth: Int = 0) {
-            guard found == nil else { return }
-            guard depth < 50 else { return }
-            if let dict = obj as? [String: Any] {
-                // Strategy 1: direct likeStatus string (videoPrimaryInfoRenderer on WEB)
-                if let statusStr = dict["likeStatus"] as? String {
-                    switch statusStr {
-                    case "LIKE":    found = .like
-                    case "DISLIKE": found = .dislike
-                    default:        found = LikeStatus.none
-                    }
-                    return
-                }
-                // Strategy 2: segmentedLikeDislikeButtonRenderer (WEB + TV clients)
-                if let seg = dict["segmentedLikeDislikeButtonRenderer"] as? [String: Any] {
-                    let liked = (seg["likeButton"] as? [String: Any])
-                        .flatMap { $0["toggleButtonRenderer"] as? [String: Any] }
-                        .flatMap { $0["isToggled"] as? Bool } ?? false
-                    let disliked = (seg["dislikeButton"] as? [String: Any])
-                        .flatMap { $0["toggleButtonRenderer"] as? [String: Any] }
-                        .flatMap { $0["isToggled"] as? Bool } ?? false
-                    found = liked ? .like : disliked ? .dislike : LikeStatus.none
-                    return
-                }
-                for value in dict.values { walk(value, depth: depth + 1) }
-            } else if let arr = obj as? [Any] {
-                for item in arr { walk(item, depth: depth + 1) }
-            }
-        }
-        walk(json)
-        return found ?? .none
-    }
 
     /// Parses related / suggested videos from a `/next` response.
     ///

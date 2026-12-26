@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // MARK: - Browse endpoints
 
@@ -45,8 +42,7 @@ extension InnerTubeAPI {
         var body = makeBody(client: tvClientContext)
         body["browseId"] = "FEchannels"
         let data = try await postTV(endpoint: "browse", body: body)
-        let channels = parseChannelsTab(from: data)
-        return channels
+        return parseChannelsTab(from: data)
     }
 
     // MARK: - History
@@ -65,124 +61,15 @@ extension InnerTubeAPI {
 
     // MARK: - Search
 
-    public func search(
-        query: String,
-        continuationToken: String? = nil,
-        filter: SearchFilter = .default
-    ) async throws -> VideoGroup {
+    public func search(query: String, continuationToken: String? = nil) async throws -> VideoGroup {
         var body = makeBody(client: webClientContext, continuationToken: continuationToken)
         if continuationToken == nil {
             body["query"] = query
-            if let params = filter.encodedParams() {
-                body["params"] = params
-            }
         }
         let data = try await post(endpoint: "search", body: body)
         return try parseVideoGroup(from: data, title: "Search: \(query)")
     }
 
-    public func fetchSearchSuggestions(query: String) async throws -> [String] {
-        guard var components = URLComponents(string: "https://suggestqueries-clients6.youtube.com/complete/search") else {
-            return []
-        }
-        components.queryItems = [
-            URLQueryItem(name: "client", value: "youtube"),
-            URLQueryItem(name: "ds", value: "yt"),
-            URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "callback", value: ""),
-        ]
-        guard let url = components.url else { return [] }
-        print("[Suggestions] Fetching URL: \(url)")
-        let (data, response) = try await session.data(from: url)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-        print("[Suggestions] HTTP status: \(statusCode), bytes: \(data.count)")
-        // Response format: [query, [[suggestion, 0, []], ...], ...]
-        guard let raw = String(data: data, encoding: .utf8) else {
-            print("[Suggestions] Failed to decode response as UTF-8")
-            return []
-        }
-        print("[Suggestions] Raw prefix: \(raw.prefix(120))")
-        // Extract the outermost JSON array — works regardless of callback wrapper name
-        guard let arrayStart = raw.firstIndex(of: "["),
-              let arrayEnd = raw.lastIndex(of: "]") else {
-            print("[Suggestions] Could not find JSON array bounds")
-            return []
-        }
-        let jsonString = String(raw[arrayStart...arrayEnd])
-        print("[Suggestions] JSON prefix after strip: \(jsonString.prefix(120))")
-        guard let jsonData = jsonString.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: jsonData) as? [Any]
-        else {
-            print("[Suggestions] JSON parse failed")
-            return []
-        }
-        guard let suggestions = json[safe: 1] as? [[Any]] else {
-            print("[Suggestions] Unexpected JSON shape: \(json.prefix(2))")
-            return []
-        }
-        let results = suggestions.compactMap { $0[safe: 0] as? String }
-        print("[Suggestions] Parsed \(results.count) suggestions: \(results.prefix(5))")
-        return results
-    }
-
     // Shorts feed lives in InnerTubeAPI+Shorts.swift (personalised home shelf +
     // reel_watch_sequence). FEshorts is dead (HTTP 400 on every client).
-
-    // MARK: - Category sections
-
-    public func fetchMusic() async throws -> VideoGroup {
-        do {
-            // FEmusic_home is the TVHTML5 browse ID for the music category page.
-            var body = makeBody(client: tvClientContext)
-            body["browseId"] = "FEmusic_home"
-            let data = try await postTVCategory(endpoint: "browse", body: body)
-            let group = try parseVideoGroup(from: data, title: "Music")
-            if !group.videos.isEmpty { return group }
-        } catch {
-        }
-        return try await search(query: "music")
-    }
-
-    public func fetchGaming() async throws -> VideoGroup {
-        do {
-            // FEgaming requires TVHTML5 context on www.youtube.com (not googleapis.com).
-            var body = makeBody(client: tvClientContext)
-            body["browseId"] = "FEgaming"
-            let data = try await postTVCategory(endpoint: "browse", body: body)
-            let group = try parseVideoGroup(from: data, title: "Gaming")
-            if !group.videos.isEmpty { return group }
-        } catch {
-        }
-        return try await search(query: "gaming")
-    }
-
-    public func fetchNews() async throws -> VideoGroup {
-        // FEnews is not a valid InnerTube browse ID — use search directly.
-        return try await search(query: "news today")
-    }
-
-    public func fetchLive() async throws -> VideoGroup {
-        do {
-            var body = makeBody(client: tvClientContext)
-            body["browseId"] = "FElive_home"
-            let data = try await postTVCategory(endpoint: "browse", body: body)
-            let group = try parseVideoGroup(from: data, title: "Live")
-            if !group.videos.isEmpty { return group }
-        } catch {
-        }
-        return try await search(query: "live stream")
-    }
-
-    public func fetchSports() async throws -> VideoGroup {
-        do {
-            // FEsportsau is the known TVHTML5 browse ID for the sports category.
-            var body = makeBody(client: tvClientContext)
-            body["browseId"] = "FEsportsau"
-            let data = try await postTVCategory(endpoint: "browse", body: body)
-            let group = try parseVideoGroup(from: data, title: "Sports")
-            if !group.videos.isEmpty { return group }
-        } catch {
-        }
-        return try await search(query: "sports")
-    }
 }

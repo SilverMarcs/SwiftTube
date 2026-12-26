@@ -38,8 +38,6 @@ struct PlayerCommentsTab: View {
             do {
                 let page = try await InnerTubeAPI.shared.fetchComments(videoId: video.id)
                 topComments = Array(page.comments.prefix(25))
-            } catch APIError.commentsDisabled {
-                // No comments.
             } catch {
                 print("PlayerCommentsTab: \(error.localizedDescription)")
             }

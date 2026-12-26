@@ -221,7 +221,7 @@ final class LibraryStore {
                 do {
                     try await InnerTubeAPI.shared.unsubscribe(channelId: id)
                 } catch {
-                    await MainActor.run { self.insertSubscriptionLocal(removed) }
+                    self.insertSubscriptionLocal(removed)
                 }
             }
         } else {
@@ -231,9 +231,7 @@ final class LibraryStore {
                 do {
                     try await InnerTubeAPI.shared.subscribe(channelId: id)
                 } catch {
-                    await MainActor.run {
-                        self.subscribedChannels.removeAll { $0.id == id }
-                    }
+                    self.subscribedChannels.removeAll { $0.id == id }
                 }
             }
         }
@@ -266,7 +264,7 @@ final class LibraryStore {
                 do {
                     try await InnerTubeAPI.shared.removeFromWatchLater(videoId: id)
                 } catch {
-                    await MainActor.run { self.insertBookmarkLocal(removed) }
+                    self.insertBookmarkLocal(removed)
                 }
             }
         } else {
@@ -276,9 +274,7 @@ final class LibraryStore {
                 do {
                     try await InnerTubeAPI.shared.addToWatchLater(videoId: id)
                 } catch {
-                    await MainActor.run {
-                        self.watchLater.removeAll { $0.id == id }
-                    }
+                    self.watchLater.removeAll { $0.id == id }
                 }
             }
         }
@@ -297,7 +293,7 @@ final class LibraryStore {
             do {
                 try await InnerTubeAPI.shared.removeFromWatchLater(videoId: videoId)
             } catch {
-                await MainActor.run { self.insertBookmarkLocal(removed) }
+                self.insertBookmarkLocal(removed)
             }
         }
     }

@@ -13,7 +13,6 @@ Simple SwiftUI Youtube client with Liquid Glass.
 - Sync watch history and bookmarks over iCloud
 
 ## Requirements
-- Youtube Data API Key
 - iOS/iPadOS/macOS 26+ 
 
 <p float="left">

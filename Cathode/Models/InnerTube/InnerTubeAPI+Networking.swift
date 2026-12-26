@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // MARK: - Networking
 
@@ -22,14 +19,11 @@ extension InnerTubeAPI {
 
     // MARK: - Transport
 
-    func post(endpoint: String, body: [String: Any], useAuth: Bool = false) async throws -> [String: Any] {
+    func post(endpoint: String, body: [String: Any]) async throws -> [String: Any] {
         guard var comps = URLComponents(url: baseURL.appendingPathComponent(endpoint), resolvingAgainstBaseURL: false) else {
             throw ITAPIError.invalidURL(endpoint)
         }
-        let resolvedToken = useAuth ? authToken : nil
-        if resolvedToken == nil {
-            comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        }
+        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
         guard let url = comps.url else { throw ITAPIError.invalidURL(endpoint) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -37,9 +31,6 @@ extension InnerTubeAPI {
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue(InnerTubeClients.Web.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(InnerTubeClients.Web.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        if let token = resolvedToken {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -82,35 +73,6 @@ extension InnerTubeAPI {
         let data = response.data
         let statusCode = response.http.statusCode
         guard (200..<300).contains(statusCode) else {
-            throw ITAPIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ITAPIError.decodingError("Root JSON is not a dictionary")
-        }
-        return json
-    }
-
-    /// Unauthenticated TVHTML5 browse on www.youtube.com.
-    /// FE* category browse IDs (FEgaming, FEshorts, FEmusic, …) require the TVHTML5
-    /// client format but return 400 on youtubei.googleapis.com without a valid auth token.
-    /// Posting to www.youtube.com with TV client headers resolves this.
-    func postTVCategory(endpoint: String, body: [String: Any]) async throws -> [String: Any] {
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent(endpoint),
-                                        resolvingAgainstBaseURL: false) else {
-            throw ITAPIError.invalidURL(endpoint)
-        }
-        comps.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        guard let url = comps.url else { throw ITAPIError.invalidURL(endpoint) }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue(InnerTubeClients.TV.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.TV.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: request)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ITAPIError.httpError(statusCode)
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

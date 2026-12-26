@@ -976,10 +976,7 @@ final class VideoManager {
         on playerItem: AVPlayerItem,
         token: PlaybackLoadToken
     ) async {
-        async let descriptionChapters = DescriptionChapterParser.parse(video.description ?? "")
-        async let sponsors = SponsorBlockService.fetchSponsorSegments(for: video.id)
-        let chapters = await descriptionChapters
-        let segments = await sponsors
+        let segments = await SponsorBlockService.fetchSponsorSegments(for: video.id)
 
         guard !Task.isCancelled,
               isCurrent(token),
@@ -994,7 +991,7 @@ final class VideoManager {
         #if os(tvOS)
         let duration = video.duration ?? 0
         let groups = PlayerMetadataBuilder.navigationMarkerGroups(
-            chapters: chapters,
+            chapters: DescriptionChapterParser.parse(video.description ?? ""),
             sponsors: segments,
             totalDuration: duration > 0 ? duration : nil
         )
