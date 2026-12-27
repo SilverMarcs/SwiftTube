@@ -19,12 +19,12 @@ struct SharedEnvironment: ViewModifier {
                 }
                 return .systemAction
             })
-            .task(id: ytAuth.isSignedIn) {
-                // Re-fetch the library when sign-in completes — the
-                // cold-launch load fired before auth was restored and left
-                // the lists empty.
-                if ytAuth.isSignedIn {
-                    await store.refresh()
+            .onChange(of: ytAuth.isSignedIn) { _, isSignedIn in
+                // Re-fetch the library when sign-in completes after launch.
+                // coldLaunchLoad covers launch, and opening another window
+                // (the macOS Media Player) must not refresh again.
+                if isSignedIn {
+                    Task { await store.refresh() }
                 }
             }
     }
