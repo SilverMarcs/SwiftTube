@@ -144,6 +144,35 @@ actor YouTubePlayerURLSigner {
         playerJavaScriptURL: URL,
         script: YouTubeSolverScriptStore.Script
     ) async throws -> YouTubeSignatureSolver.SolveResponse {
+        if let response = try solveWithCachedOrSavedPlayer(request, playerJavaScriptURL, script) {
+            return response
+        }
+
+        let playerJavaScript = try await playerJavaScript(for: playerJavaScriptURL)
+        // Another solve may have preprocessed this player while the download
+        // was suspended; reuse it rather than preprocessing again.
+        if let response = try solveWithCachedOrSavedPlayer(request, playerJavaScriptURL, script) {
+            return response
+        }
+        let savedFile = Self.preprocessedPlayerFile(playerJavaScriptURL, script)
+        return try markingFailure(playerJavaScriptURL, script) {
+            let solver = try YouTubeSignatureSolver(player: .raw(playerJavaScript), helperScript: script.source)
+            let response = try Self.verified(solver.solve(request), for: request)
+            cachedSolver = (playerJavaScriptURL, script.version, solver)
+            if let preprocessed = solver.preprocessedPlayer {
+                Self.savePreprocessedPlayer(preprocessed, to: savedFile)
+            }
+            return response
+        }
+    }
+
+    /// Solves with the in-memory solver or the saved preprocessed player for
+    /// this player and helper, or returns nil when neither is available.
+    private func solveWithCachedOrSavedPlayer(
+        _ request: YouTubeSignatureSolver.SolveRequest,
+        _ playerJavaScriptURL: URL,
+        _ script: YouTubeSolverScriptStore.Script
+    ) throws -> YouTubeSignatureSolver.SolveResponse? {
         if let cachedSolver, cachedSolver.playerURL == playerJavaScriptURL,
            cachedSolver.scriptVersion == script.version {
             return try markingFailure(playerJavaScriptURL, script) {
@@ -160,17 +189,7 @@ actor YouTubePlayerURLSigner {
             }
             try? FileManager.default.removeItem(at: savedFile)
         }
-
-        let playerJavaScript = try await playerJavaScript(for: playerJavaScriptURL)
-        return try markingFailure(playerJavaScriptURL, script) {
-            let solver = try YouTubeSignatureSolver(player: .raw(playerJavaScript), helperScript: script.source)
-            let response = try Self.verified(solver.solve(request), for: request)
-            cachedSolver = (playerJavaScriptURL, script.version, solver)
-            if let preprocessed = solver.preprocessedPlayer {
-                Self.savePreprocessedPlayer(preprocessed, to: savedFile)
-            }
-            return response
-        }
+        return nil
     }
 
     private func markingFailure<T>(
@@ -209,7 +228,10 @@ actor YouTubePlayerURLSigner {
         _ playerJavaScriptURL: URL,
         _ script: YouTubeSolverScriptStore.Script
     ) -> URL {
-        let name = SHA256.hash(data: Data(solverKey(playerJavaScriptURL, script).utf8))
+        // The helper's contents are part of the key: an edited helper whose
+        // version wasn't bumped must not reuse the old preprocessed output.
+        let key = solverKey(playerJavaScriptURL, script) + "#" + script.source
+        let name = SHA256.hash(data: Data(key.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
         return preprocessedPlayerDirectory.appending(path: "\(name).js")
