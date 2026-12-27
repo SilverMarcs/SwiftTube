@@ -6,10 +6,6 @@ import Foundation
 ///
 /// Inherits the caller's actor isolation via `#isolation` (SE-0420) so closures
 /// captured from `@MainActor` contexts need not be `@Sendable`.
-///
-/// Used by all pagination entry points (BrowseViewModel, HomeViewModel,
-/// SearchViewModel, PlaylistViewModel, ChannelViewModel) to survive brief
-/// network interruptions without dropping the user's scroll position.
 @discardableResult
 func retryWithBackoff<T>(
     maxAttempts: Int = 3,
@@ -23,18 +19,13 @@ func retryWithBackoff<T>(
         .cannotConnectToHost, .cannotFindHost, .secureConnectionFailed,
     ]
     var delay = initialDelay
-    var lastError: (any Error)?
-    for attempt in 1...maxAttempts {
+    for _ in 1..<maxAttempts {
         do {
             return try await operation()
-        } catch let urlError as URLError
-                where transientCodes.contains(urlError.code) && attempt < maxAttempts {
-            lastError = urlError
+        } catch let urlError as URLError where transientCodes.contains(urlError.code) {
             try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             delay = min(delay * 2, maxDelay)
-        } catch {
-            throw error
         }
     }
-    throw lastError ?? URLError(.timedOut)
+    return try await operation()
 }

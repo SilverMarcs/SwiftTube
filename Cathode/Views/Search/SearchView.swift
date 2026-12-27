@@ -169,8 +169,7 @@ struct SearchView: View {
         do {
             let group = try await InnerTubeAPI.shared.search(
                 query: query,
-                continuationToken: token,
-                filter: .default
+                continuationToken: token
             )
             let existing = Set(displayedVideos.map(\.id))
             let newVideos = group.videos.filter { !isChannelEntry($0) && !existing.contains($0.id) }

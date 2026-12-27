@@ -12,7 +12,6 @@ struct SharedEnvironment: ViewModifier {
             .environment(videoManager)
             .environment(store)
             .environment(ytAuth)
-            // .accentColor(.accent)
             .environment(\.openURL, OpenURLAction { url in
                 if let videoId = url.youtubeVideoID {
                     videoManager.setVideo(Video(id: videoId, title: "", channelTitle: ""))

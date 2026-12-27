@@ -1,8 +1,5 @@
 import Foundation
 import Network
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // MARK: - InnerTubeAPI
 //
@@ -72,7 +69,7 @@ public actor InnerTubeAPI {
     /// Firebase issue 709b3e91 showed a 2m48s hang when this was left at the OS default.
     static let requestTimeoutInterval: TimeInterval = 30
 
-    public init(authToken: String? = nil) {
+    public init() {
         let config = URLSessionConfiguration.default
         // NW-4-FIX: 30 s request timeout. Slow/throttled youtubei.googleapis.com requests
         // previously hung for over 2 minutes (Firebase issue 709b3e91) because the OS default
@@ -87,7 +84,6 @@ public actor InnerTubeAPI {
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         self.session = URLSession(configuration: config)
-        self.authToken = authToken
         // Start observing network path changes so visitorData is cleared on network transitions.
         // Callbacks arrive on pathMonitor's private queue; actor re-entry via Task is safe.
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -112,14 +108,5 @@ public actor InnerTubeAPI {
 
     public func setAuthToken(_ token: String?) {
         self.authToken = token
-    }
-
-    // MARK: - Visitor data
-
-    /// Clears the stored per-device `visitorData` token.
-    /// Called when the user disables "Per-Device Recommendations" in Settings so
-    /// the next home-feed request uses YouTube's default shared recommendation algorithm.
-    public func resetVisitorData() {
-        visitorData = nil
     }
 }

@@ -219,7 +219,6 @@ extension InnerTubeAPI {
         // thumbnail: header.tileHeaderRenderer.thumbnail.thumbnails — Android: TileItem.getThumbnails()
         let tileHeader = (tile["header"] as? [String: Any])?["tileHeaderRenderer"] as? [String: Any]
         let thumbnails = (tileHeader?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        let thumbURL = thumbnails?.last.flatMap { $0["url"] as? String }.flatMap { URL(string: $0) }
 
         // duration: header.tileHeaderRenderer.thumbnailOverlays[].thumbnailOverlayTimeStatusRenderer.text
         // Android: TileItem.getBadgeText()
@@ -374,11 +373,6 @@ extension InnerTubeAPI {
             ?? channelBrowseID(in: commandContext["onLongPress"])
             ?? channelBrowseID(in: lockupMeta?["menuButton"])
 
-        // thumbnail: contentImage.thumbnailViewModel.image.thumbnails
-        let thumbVM = (lockup["contentImage"] as? [String: Any])?["thumbnailViewModel"] as? [String: Any]
-        let thumbnails = (thumbVM?["image"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        let thumbURL = thumbnails?.last.flatMap { $0["url"] as? String }.flatMap { URL(string: $0) }
-
         let publishedAt: Date? = {
             for row in metaRows.dropFirst() {
                 guard let parts = row["metadataParts"] as? [[String: Any]] else { continue }
@@ -418,8 +412,6 @@ extension InnerTubeAPI {
     private func parseReelItemRenderer(_ r: [String: Any]) -> Video? {
         guard let videoId = r["videoId"] as? String else { return nil }
         let title = (r["headline"] as? [String: Any]).flatMap { extractText($0) } ?? ""
-        let thumbnails = (r["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        let thumbURL = thumbnails?.last.flatMap { $0["url"] as? String }.flatMap { URL(string: $0) }
 
         // channelTitle: ownerText or shortBylineText
         let channelTitle: String = (r["ownerText"] as? [String: Any]).flatMap { extractText($0) }
@@ -469,9 +461,6 @@ extension InnerTubeAPI {
             ?? channelBrowseID(in: r["longBylineText"])
             ?? channelBrowseID(in: r["channelThumbnailSupportedRenderers"])
             ?? channelBrowseID(in: r["menu"])
-
-        let thumbnails = (r["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        let thumbURL = thumbnails?.last.flatMap { $0["url"] as? String }.flatMap { URL(string: $0) }
 
         // duration: lengthText (videoRenderer) or thumbnailOverlays[N].thumbnailOverlayTimeStatusRenderer.text (gridVideoRenderer)
         let lengthText: String? = (r["lengthText"] as? [String: Any]).flatMap { extractText($0) }
@@ -529,25 +518,6 @@ extension InnerTubeAPI {
                 .flatMap { $0["percentDurationWatched"] as? Double } }
             .first.map { $0 / 100.0 }
 
-        // Parse feed feedback tokens keyed by icon type from the video's menuRenderer.
-        // All three actions share the /feedback endpoint — only the token differs.
-        let feedbackTokens: [String: String] = {
-            guard let menu = r["menu"] as? [String: Any],
-                  let mr = menu["menuRenderer"] as? [String: Any],
-                  let items = mr["items"] as? [[String: Any]]
-            else { return [:] }
-            var result: [String: String] = [:]
-            for item in items {
-                guard let svc = item["menuServiceItemRenderer"] as? [String: Any],
-                      let endpoint = svc["serviceEndpoint"] as? [String: Any],
-                      let token = (endpoint["feedbackEndpoint"] as? [String: Any])?["feedbackToken"] as? String,
-                      let iconType = (svc["icon"] as? [String: Any])?["iconType"] as? String
-                else { continue }
-                result[iconType] = token
-            }
-            return result
-        }()
-
         let publishedAt: Date? = (r["publishedTimeText"] as? [String: Any])
             .flatMap { extractText($0) }
             .flatMap { parseRelativeDate($0) }
@@ -564,10 +534,7 @@ extension InnerTubeAPI {
             isLive: isLive,
             isShort: isShort,
             watchProgress: watchProgress,
-            badges: badges,
-            notInterestedToken: feedbackTokens["NOT_INTERESTED"],
-            dontLikeToken: feedbackTokens["DISLIKE"],
-            hideChannelToken: feedbackTokens["BLOCK_CHANNEL"]
+            badges: badges
         )
     }
 
@@ -593,9 +560,6 @@ extension InnerTubeAPI {
             else { return nil }
             return browse["browseId"] as? String
         }()
-
-        let thumbnails = (r["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
-        let thumbURL = thumbnails?.last.flatMap { $0["url"] as? String }.flatMap { URL(string: $0) }
 
         let lengthText = (r["lengthText"] as? [String: Any]).flatMap { extractText($0) }
         let duration = lengthText.flatMap { parseDuration($0) }

@@ -20,7 +20,9 @@ enum TopShelfCache {
     private static let itemsKey = "TopShelfRecommendedItems"
     private static let maxItems = 10
 
+    /// Only the tvOS Top Shelf extension reads this cache.
     static func save(videos: [Video]) {
+        #if os(tvOS)
         guard let defaults = UserDefaults(suiteName: appGroupID) else { return }
 
         let snapshots = videos.compactMap { video -> TopShelfItemSnapshot? in
@@ -48,5 +50,6 @@ enum TopShelfCache {
         } catch {
             print("Error caching Top Shelf items: \(error)")
         }
+        #endif
     }
 }

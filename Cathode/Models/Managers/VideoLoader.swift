@@ -53,7 +53,7 @@ final class VideoLoader {
             let group = try await InnerTubeAPI.shared.fetchSubscriptions()
             nextPageToken = group.nextPageToken
 
-            let (_, regular) = splitShorts(group.videos)
+            let regular = regularVideos(group.videos)
             let sortedVideos = regular.sorted {
                 ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast)
             }
@@ -72,7 +72,7 @@ final class VideoLoader {
             await existing.value
             return
         }
-        let task = Task { @MainActor in
+        let task = Task {
             do {
                 let group = try await InnerTubeAPI.shared.fetchShorts()
                 self.shortVideos = group.videos.removingDuplicates()
@@ -171,7 +171,7 @@ final class VideoLoader {
             let group = try await InnerTubeAPI.shared.fetchHomeShelfContinuation(continuationToken: token)
             try Task.checkCancellation()
             guard let index = recommendationRows.firstIndex(where: { $0.id == shelfID }) else { return }
-            let (_, regular) = splitShorts(group.videos)
+            let regular = regularVideos(group.videos)
             recommendationRows[index].videos = (recommendationRows[index].videos + regular).removingDuplicates()
             recommendationRows[index].nextPageToken = group.nextPageToken == token ? nil : group.nextPageToken
             updateFlatRecommendations()
@@ -182,7 +182,7 @@ final class VideoLoader {
 
     private func cleanedShelves(_ shelves: [VideoGroup]) -> [VideoGroup] {
         shelves.compactMap { shelf in
-            let (_, regular) = splitShorts(shelf.videos)
+            let regular = regularVideos(shelf.videos)
             guard !regular.isEmpty else { return nil }
             var result = shelf
             result.videos = regular.removingDuplicates()
@@ -220,7 +220,7 @@ final class VideoLoader {
             let group = try await InnerTubeAPI.shared.fetchSubscriptions(continuationToken: token)
             nextPageToken = group.nextPageToken
 
-            let (_, regular) = splitShorts(group.videos)
+            let regular = regularVideos(group.videos)
             let existingIds = Set(self.videos.map(\.id))
             let regularNew = regular
                 .removingDuplicates()
@@ -231,18 +231,16 @@ final class VideoLoader {
         }
     }
 
-    @MainActor
     func getMostRecentHistoryVideo() -> Video? {
         // Prefer the most recent regular video; fall back to the most recent
         // item (a Short) only when the loaded history page carries no regular
-        // videos. `splitShorts` preserves order, so `.regular.first` is newest.
+        // videos. `regularVideos` preserves order, so `.first` is newest.
         let history = LibraryStore.shared.history
-        return splitShorts(history).regular.first ?? history.first
+        return regularVideos(history).first ?? history.first
     }
 
-    private func splitShorts(_ all: [Video]) -> (shorts: [Video], regular: [Video]) {
-        let shorts = all.filter { $0.isShort || ($0.duration.map { $0 > 0 && $0 <= 60 } ?? false) }
-        let regular = all.filter { !$0.isShort && !($0.duration.map { $0 > 0 && $0 <= 60 } ?? false) }
-        return (shorts, regular)
+    /// Drops Shorts, including untagged videos of 60 seconds or less.
+    private func regularVideos(_ all: [Video]) -> [Video] {
+        all.filter { !$0.isShort && !($0.duration.map { $0 > 0 && $0 <= 60 } ?? false) }
     }
 }

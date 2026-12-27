@@ -24,9 +24,6 @@ xcuserdata/
 .DS_Store
 YouTubePlayerKit
 
-# Local API key material — never commit
-Cathode/Models/Managers/SecretsLocal.swift
-
 .asc
 Screenshots
 .claude/worktrees/
