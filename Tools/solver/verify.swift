@@ -19,7 +19,7 @@ func check(helper: String, player id: String, n: [String], sig: [String],
         let request = YouTubeSignatureSolver.SolveRequest(nInputs: n, signatureInputs: sig)
         return try passes(solver.solve(request)) && passes(solver.solve(request))
     } catch {
-        print("  \(error.localizedDescription)")
+        print("  \(id): \(error.localizedDescription)")
         return false
     }
 }
@@ -29,24 +29,38 @@ let helper = try String(contentsOfFile: arguments[1], encoding: .utf8)
 let tests = try JSONDecoder().decode([Test].self, from: Data(contentsOf: URL(fileURLWithPath: arguments[2])))
 var failures = 0
 
-for test in tests {
-    let passed = check(helper: helper, player: test.player,
-                       n: test.n.map(\.input), sig: test.sig.map(\.input)) { response in
-        test.n.allSatisfy { response.nValues[$0.input] == $0.expected }
-            && test.sig.allSatisfy { response.signatureValues[$0.input] == $0.expected }
+// Each solver has its own JSVirtualMachine, so players are checked in parallel.
+// Preprocessing a player is a few CPU-seconds of JavaScript each.
+let live = Array(arguments.dropFirst(3))
+var results = [(label: String, passed: Bool)?](repeating: nil, count: tests.count + live.count)
+let lock = NSLock()
+DispatchQueue.concurrentPerform(iterations: results.count) { index in
+    let result: (label: String, passed: Bool)
+    if index < tests.count {
+        let test = tests[index]
+        let passed = check(helper: helper, player: test.player,
+                           n: test.n.map(\.input), sig: test.sig.map(\.input)) { response in
+            test.n.allSatisfy { response.nValues[$0.input] == $0.expected }
+                && test.sig.allSatisfy { response.signatureValues[$0.input] == $0.expected }
+        }
+        result = (test.player, passed)
+    } else {
+        // Live players have no expected values; a changed n proves the solver ran.
+        let id = live[index - tests.count]
+        let challenge = "AsW6Eghmt0_ohrLxA"
+        let passed = check(helper: helper, player: id, n: [challenge], sig: []) { response in
+            response.nValues[challenge].map { !$0.isEmpty && $0 != challenge } ?? false
+        }
+        result = ("\(id) (live)", passed)
     }
-    if !passed { failures += 1 }
-    print("\(test.player) \(passed ? "PASS" : "FAIL")")
+    lock.lock()
+    results[index] = result
+    lock.unlock()
 }
 
-// Live players have no expected values; a changed n proves the solver ran.
-for id in arguments.dropFirst(3) {
-    let challenge = "AsW6Eghmt0_ohrLxA"
-    let passed = check(helper: helper, player: id, n: [challenge], sig: []) { response in
-        response.nValues[challenge].map { !$0.isEmpty && $0 != challenge } ?? false
-    }
+for case let (label, passed)? in results {
     if !passed { failures += 1 }
-    print("\(id) (live) \(passed ? "PASS" : "FAIL")")
+    print("\(label) \(passed ? "PASS" : "FAIL")")
 }
 
 print(failures == 0 ? "All passed" : "\(failures) failed")

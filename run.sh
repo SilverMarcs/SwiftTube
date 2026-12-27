@@ -1,1 +1,1 @@
-../run.sh
+/Users/Zabir/Developer/Xcode/run.sh
