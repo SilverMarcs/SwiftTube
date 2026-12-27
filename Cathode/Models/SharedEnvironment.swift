@@ -20,14 +20,11 @@ struct SharedEnvironment: ViewModifier {
                 return .systemAction
             })
             .task(id: ytAuth.isSignedIn) {
-                // Re-fetch the feed and the library when sign-in completes
-                // — the cold-launch load fired before auth was restored
-                // and left the lists empty.
+                // Re-fetch the library when sign-in completes — the
+                // cold-launch load fired before auth was restored and left
+                // the lists empty.
                 if ytAuth.isSignedIn {
                     await store.refresh()
-                    await videoLoader.loadAllChannelVideos()
-                } else {
-                    videoLoader.clearSubscriptions()
                 }
             }
     }

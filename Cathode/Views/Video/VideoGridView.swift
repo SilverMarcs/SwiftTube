@@ -13,7 +13,7 @@ struct VideoGridView: View {
     /// order is meaningful (e.g. the Up Next queue).
     var extractsShorts: Bool = true
     /// Called when the user reaches the last card. Wire this to a paginator
-    /// (e.g. `VideoLoader.loadMore`) for infinite scroll.
+    /// (e.g. `VideoLoader.loadMoreInShelf`) for infinite scroll.
     var onReachEnd: (() -> Void)? = nil
     /// Called by pull-to-refresh and the toolbar refresh button. When `nil`,
     /// neither affordance is shown.
