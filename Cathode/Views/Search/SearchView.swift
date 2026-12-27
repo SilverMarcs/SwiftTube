@@ -11,6 +11,9 @@ struct SearchView: View {
     @State private var displayedBookmarks: [Video] = []
     @State private var displayedHistory: [Video] = []
     @State private var nextPageToken: String?
+    /// The last remote (video/channel) query that finished successfully, so
+    /// reappearing (back from a channel, tab switch) keeps its results.
+    @State private var lastCompletedQuery: SearchQuery?
 
     @State private var isLoading = false
     @State private var isLoadingMore = false
@@ -67,6 +70,9 @@ struct SearchView: View {
             }
         }
         .task(id: searchQuery) {
+            let isRemoteScope = searchScope == .video || searchScope == .channel
+            if isRemoteScope, searchQuery == lastCompletedQuery, !currentResultsEmpty { return }
+            lastCompletedQuery = nil
             clearResults()
             guard !query.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(600))
@@ -136,6 +142,7 @@ struct SearchView: View {
 
     private func performSearch() async {
         guard !query.isEmpty else { return }
+        let requested = searchQuery
         isLoading = true
         defer { isLoading = false }
         switch searchScope {
@@ -144,12 +151,14 @@ struct SearchView: View {
                 let group = try await InnerTubeAPI.shared.search(query: query)
                 displayedVideos = group.videos.filter { !isChannelEntry($0) }
                 nextPageToken = group.nextPageToken
+                if !Task.isCancelled { lastCompletedQuery = requested }
             } catch {
                 print("SearchView video: \(error.localizedDescription)")
             }
         case .channel:
             do {
                 displayedChannels = try await InnerTubeAPI.shared.searchChannels(query: query)
+                if !Task.isCancelled { lastCompletedQuery = requested }
             } catch {
                 print("SearchView channel: \(error.localizedDescription)")
             }
