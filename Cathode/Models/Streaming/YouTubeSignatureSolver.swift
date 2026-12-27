@@ -97,12 +97,31 @@ nonisolated final class YouTubeSignatureSolver {
         category: "YouTubeSignatureSolver"
     )
 
-    private let context: JSContext
-    private let playerJavaScript: String
-    private var preprocessedPlayer: String?
+    /// The player source to solve against. Preprocessing the raw player
+    /// parses all of YouTube's ~3 MB base.js inside JavaScriptCore and takes
+    /// seconds; a preprocessed player from an earlier run solves in a fraction
+    /// of that.
+    enum Player {
+        case raw(String)
+        case preprocessed(String)
+    }
 
-    init(playerJavaScript: String, helperScript: String) throws {
-        self.playerJavaScript = playerJavaScript
+    private let context: JSContext
+    private let playerJavaScript: String?
+    /// Available after the first successful solve, for callers to persist.
+    private(set) var preprocessedPlayer: String? {
+        didSet { exposePreprocessedPlayer() }
+    }
+
+    init(player: Player, helperScript: String) throws {
+        switch player {
+        case .raw(let javaScript):
+            playerJavaScript = javaScript
+            preprocessedPlayer = nil
+        case .preprocessed(let preprocessed):
+            playerJavaScript = nil
+            preprocessedPlayer = preprocessed
+        }
         guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
             throw SolverError.contextCreationFailed
         }
@@ -137,6 +156,16 @@ nonisolated final class YouTubeSignatureSolver {
         )
 
         context.evaluateScript(helperScript)
+        exposePreprocessedPlayer()
+    }
+
+    /// Hands the preprocessed player to JavaScript once, as the same string
+    /// object every solve. Re-sending it through JSON each time made the helper
+    /// re-parse and recompile all ~4 MB of it per video; reusing one string
+    /// lets JavaScriptCore reuse the compiled code.
+    private func exposePreprocessedPlayer() {
+        guard let preprocessedPlayer else { return }
+        context.setObject(preprocessedPlayer, forKeyedSubscript: "cathodePreprocessedPlayer" as NSString)
     }
 
     func solve(_ request: SolveRequest) throws -> SolveResponse {
@@ -145,15 +174,16 @@ nonisolated final class YouTubeSignatureSolver {
             Request(type: .signature, challenges: request.signatureInputs),
         ]
         let input: Input
-        if let preprocessedPlayer {
+        if preprocessedPlayer != nil {
+            // `evaluate` attaches `cathodePreprocessedPlayer` in JavaScript.
             input = Input(
                 type: .preprocessedPlayer,
                 player: nil,
-                preprocessedPlayer: preprocessedPlayer,
+                preprocessedPlayer: nil,
                 requests: requests,
                 outputPreprocessed: false
             )
-        } else {
+        } else if let playerJavaScript {
             input = Input(
                 type: .player,
                 player: playerJavaScript,
@@ -161,6 +191,8 @@ nonisolated final class YouTubeSignatureSolver {
                 requests: requests,
                 outputPreprocessed: true
             )
+        } else {
+            throw SolverError.evaluationFailed
         }
 
         let response = try evaluate(input)
@@ -194,7 +226,15 @@ nonisolated final class YouTubeSignatureSolver {
         let json = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         context.setObject(json, forKeyedSubscript: "cathodeSigningInput" as NSString)
         guard let result = context.evaluateScript(
-            "JSON.stringify(jsc(JSON.parse(cathodeSigningInput)))"
+            """
+            (() => {
+                const input = JSON.parse(cathodeSigningInput);
+                if (input.type === "preprocessed_player") {
+                    input.preprocessed_player = cathodePreprocessedPlayer;
+                }
+                return JSON.stringify(jsc(input));
+            })()
+            """
         ) else {
             throw SolverError.evaluationFailed
         }
