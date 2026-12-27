@@ -16,8 +16,6 @@ struct SearchView: View {
     @State private var isLoadingMore = false
     @FocusState private var isSearchFocused: Bool
 
-    private var availableScopes: [SearchScope] { [.video, .channel, .bookmark, .history] }
-
     // Combined ID — changing either text or scope cancels and restarts the task.
     private var searchQuery: SearchQuery {
         SearchQuery(text: searchText, scope: searchScope)
@@ -64,7 +62,7 @@ struct SearchView: View {
         .task { isSearchFocused = true }
         #endif
         .searchScopes($searchScope) {
-            ForEach(availableScopes) { scope in
+            ForEach(SearchScope.allCases) { scope in
                 Text(scope.rawValue).tag(scope)
             }
         }

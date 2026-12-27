@@ -8,20 +8,8 @@
 import SwiftUI
 
 struct UniversalProgressView: View {
-    var text: String?
-
-    init(_ text: String? = nil) {
-        self.text = text
-    }
-
     var body: some View {
-        Group {
-            if let text {
-                ProgressView(text)
-            } else {
-                ProgressView()
-            }
-        }
+        ProgressView()
         #if os(tvOS)
         .tint(.white)
         .controlSize(.extraLarge)

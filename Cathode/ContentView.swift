@@ -105,7 +105,6 @@ struct ContentView: View {
             manager.isExpanded = true
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        #if os(iOS)
         .tabViewBottomAccessory(isEnabled: showsAccessory) {
             if selectedTab == .shorts {
                 ShortsAccessoryView(transitionNamespace: animation)
@@ -124,15 +123,6 @@ struct ContentView: View {
             }
         }
         .environment(shorts)
-        #else
-        .tabViewBottomAccessory(isEnabled: (selectedTab != .shorts && manager.currentVideo != nil)) {
-            if let video = manager.currentVideo {
-                PlayVideoButton(video: video) {
-                    MiniPlayerAccessoryView(transitionNamespace: animation)
-                }
-            }
-        }
-        #endif
         .fullScreenCover(isPresented: $manager.isExpanded) {
             if let video = manager.currentVideo {
                 VideoDetailView(video: video) {

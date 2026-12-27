@@ -11,7 +11,6 @@ struct ShortsView: View {
 
     var body: some View {
         Group {
-#if os(macOS)
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(videoLoader.shortVideos) { video in
@@ -36,21 +35,6 @@ struct ShortsView: View {
                     .frame(maxWidth: .infinity)
                     .ignoresSafeArea()
             }
-#else
-            TabView(selection: $activeVideoId) {
-                ForEach(videoLoader.shortVideos) { video in
-                    ShortVideoCard(
-                        video: video,
-                        isActive: video.id == activeVideoId
-                    )
-                    .tag(video.id)
-                }
-            }
-            .background(.black)
-            .statusBarHidden(false)
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-#endif
         }
         .overlay {
             if videoLoader.shortVideos.isEmpty {
@@ -59,14 +43,8 @@ struct ShortsView: View {
                         ContentUnavailableView("No Shorts", systemImage: "play.rectangle.on.rectangle")
                     } else {
                         UniversalProgressView()
-                                        #if !os(macOS)
-                .environment(\.colorScheme, .dark)
-                #endif
                     }
                 }
-                // #if !os(macOS)
-                // .environment(\.colorScheme, .dark)
-                // #endif
             }
         }
         .task {

@@ -45,9 +45,5 @@ struct CommentRepliesView: View {
         }
         .buttonStyle(.borderless)
     }
-
-    private func requestLoad() {
-        Task { await model.loadMore() }
-    }
 }
 #endif

@@ -6,11 +6,7 @@ import SwiftMediaViewer
 struct ShortRailCard: View {
     let video: Video
 
-    #if os(tvOS)
-    private let width: CGFloat = 200
-    #else
     private let width: CGFloat = 120
-    #endif
 
     var body: some View {
         PlayVideoButton(video: video) {

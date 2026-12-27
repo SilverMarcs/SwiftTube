@@ -6,7 +6,6 @@ struct ShortVideoCard: View {
     let video: Video
     let isActive: Bool
 
-    @State private var showDetail = false
     @State private var playback = ShortPlaybackModel()
 
     /// Sequence entries carry only an ID; playback's `/player` response fills the rest.
@@ -49,32 +48,9 @@ struct ShortVideoCard: View {
                     .shadow(color: .black, radius: 20, x: 0, y: 0)
                     .buttonStyle(.plain)
                 }
-
-                // Info button hidden for now — Shorts carry no per-item metadata to
-                // show. Uncomment to restore the detail sheet.
-                #if !os(tvOS)
-                // Button {
-                //     showDetail = true
-                // } label: {
-                //     Image(systemName: "info")
-                // }
-                // .buttonStyle(.glass)
-                // #if os(macOS)
-                // .controlSize(.extraLarge)
-                // #else
-                // .controlSize(.large)
-                // #endif
-                // .buttonBorderShape(.circle)
-                #endif
             }
             .padding(.horizontal, 16)
-            #if os(macOS)
             .padding(.bottom, 35)
-            #elseif os(iOS)
-            .padding(.bottom, 30)
-            #else
-            .padding(.bottom, 20)
-            #endif
         }
         .task(id: isActive) {
             guard isActive else { return }
@@ -83,16 +59,6 @@ struct ShortVideoCard: View {
         .task(id: resolvedVideo.channelId) {
             guard let channelId = resolvedVideo.channelId, !channelId.isEmpty else { return }
             await library.loadChannel(forId: channelId)
-        }
-        .sheet(isPresented: $showDetail) {
-            VideoDetailView(video: resolvedVideo)
-                .presentationDetents([.medium])
-                #if !os(tvOS)
-                .presentationBackground(.bar)
-                #endif
-                #if os(macOS)
-                    .frame(height: 500)
-                #endif
         }
     }
 
