@@ -36,6 +36,8 @@ final class LibraryStore {
     private(set) var channelsById: [String: Channel] = [:]
     /// Same channels by display name, for TV items that carry only the name.
     private var channelsByTitle: [String: Channel] = [:]
+    /// In-flight `loadChannel` requests by reference.
+    private var channelLoads: [String: Task<Void, Never>] = [:]
 
     private var watchLaterNextPageToken: String?
     private var historyNextPageToken: String?
@@ -151,15 +153,25 @@ final class LibraryStore {
     /// Fetches a channel a feed referenced but didn't describe. Feeds often
     /// reference the channel by @handle, so the result is also stored under
     /// that reference for later lookups.
+    /// Concurrent calls for the same reference share one request.
     func loadChannel(forId id: String) async {
         guard channel(forId: id) == nil else { return }
-        do {
-            let channel = try await InnerTubeAPI.shared.fetchChannelInfo(channelId: id)
-            remember(channel)
-            channelsById[id] = channel
-        } catch {
-            print("LibraryStore channel fetch failed for \(id): \(error)")
+        if let pending = channelLoads[id] {
+            await pending.value
+            return
         }
+        let task = Task {
+            do {
+                let channel = try await InnerTubeAPI.shared.fetchChannelInfo(channelId: id)
+                remember(channel)
+                channelsById[id] = channel
+            } catch {
+                print("LibraryStore channel fetch failed for \(id): \(error)")
+            }
+            channelLoads[id] = nil
+        }
+        channelLoads[id] = task
+        await task.value
     }
 
     // MARK: - Pagination
