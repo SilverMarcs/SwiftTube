@@ -37,6 +37,9 @@ public actor InnerTubeAPI {
     // response. One request per video serves both, and the first comments page
     // is kept so reopening comments doesn't refetch. See InnerTubeAPI+Social.
     var webNextCache: [String: WebNextCacheEntry] = [:]
+    /// Comments tokens from signed-in TV `/next` (related videos), so comments
+    /// skip the WEB `/next`. Same lifetime and pruning as `webNextCache`.
+    var tvCommentsTokens: [String: TVCommentsEntry] = [:]
 
     /// The web client context used to fetch home/search/channel feeds.
     let webClientContext: [String: Any] = [

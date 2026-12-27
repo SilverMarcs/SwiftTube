@@ -60,6 +60,10 @@ extension InnerTubeAPI {
         var body = makeBody(client: tvClientContext)
         body["videoId"] = videoId
         let data = try await postTV(endpoint: "next", body: body)
+        if !Task.isCancelled, let token = parseTVCommentsToken(from: data) {
+            pruneWebNextCache()
+            tvCommentsTokens[videoId] = TVCommentsEntry(created: Date(), token: token)
+        }
         return parseRelatedVideos(from: data)
     }
 
@@ -78,6 +82,12 @@ extension InnerTubeAPI {
         var firstCommentsPage: CommentsPage?
     }
 
+    struct TVCommentsEntry {
+        let created: Date
+        let token: String
+        var firstCommentsPage: CommentsPage?
+    }
+
     /// How long a video's WEB `/next` summary and first comments page are reused.
     static let webNextCacheLifetime: TimeInterval = 10 * 60
     private static let webNextCacheLimit = 20
@@ -88,6 +98,11 @@ extension InnerTubeAPI {
         if webNextCache.count > Self.webNextCacheLimit,
            let oldest = webNextCache.min(by: { $0.value.created < $1.value.created })?.key {
             webNextCache[oldest] = nil
+        }
+        tvCommentsTokens = tvCommentsTokens.filter { now.timeIntervalSince($0.value.created) < Self.webNextCacheLifetime }
+        if tvCommentsTokens.count > Self.webNextCacheLimit,
+           let oldest = tvCommentsTokens.min(by: { $0.value.created < $1.value.created })?.key {
+            tvCommentsTokens[oldest] = nil
         }
     }
 
@@ -131,10 +146,21 @@ extension InnerTubeAPI {
     /// comments continuation token from `engagementPanels`, then fetches comments.
     /// Returns an empty page when comments are disabled or the token is absent.
     /// The `/next` lookup is shared with related videos, and a non-empty first
-    /// page is reused for `webNextCacheLifetime`.
+    /// page is reused for `webNextCacheLifetime`. Signed in, the token from the
+    /// related videos' TV `/next` is tried first, skipping WEB `/next`.
     public func fetchComments(videoId: String) async throws -> CommentsPage {
         pruneWebNextCache()
         if let page = webNextCache[videoId]?.firstCommentsPage { return page }
+        if let entry = tvCommentsTokens[videoId] {
+            if let page = entry.firstCommentsPage { return page }
+            // A TV token that fails or yields nothing falls back to WEB `/next`.
+            if let page = try? await fetchMoreComments(continuationToken: entry.token), !page.comments.isEmpty {
+                tvCommentsTokens[videoId]?.firstCommentsPage = page
+                return page
+            }
+            try Task.checkCancellation()
+            if tvCommentsTokens[videoId]?.token == entry.token { tvCommentsTokens[videoId] = nil }
+        }
         guard let token = try await webNextSummary(videoId: videoId).commentsToken else {
             return CommentsPage(comments: [], nextPageToken: nil)
         }
@@ -219,6 +245,30 @@ extension InnerTubeAPI {
             }
             findToken(pslr["content"] as Any)
             if let t = found { return t }
+        }
+        return nil
+    }
+
+    /// The selected ("Top") comments sort's token from a TV `/next` response:
+    /// `engagementPanels[comment panel].header.engagementPanelTitleHeaderRenderer
+    /// .menu.sortFilterSubMenuRenderer.subMenuItems[selected]
+    /// .continuation.reloadContinuationData.continuation`. Same token as WEB's.
+    private func parseTVCommentsToken(from json: [String: Any]) -> String? {
+        guard let panels = json["engagementPanels"] as? [[String: Any]] else { return nil }
+        for panel in panels {
+            guard let pslr = panel["engagementPanelSectionListRenderer"] as? [String: Any],
+                  (pslr["panelIdentifier"] as? String)?.lowercased().contains("comment") == true,
+                  let header = pslr["header"] as? [String: Any],
+                  let title = header["engagementPanelTitleHeaderRenderer"] as? [String: Any],
+                  let menu = title["menu"] as? [String: Any],
+                  let sort = menu["sortFilterSubMenuRenderer"] as? [String: Any],
+                  let items = sort["subMenuItems"] as? [[String: Any]],
+                  let item = items.first(where: { $0["selected"] as? Bool == true }) ?? items.first,
+                  let continuation = item["continuation"] as? [String: Any],
+                  let reload = continuation["reloadContinuationData"] as? [String: Any],
+                  let token = reload["continuation"] as? String, !token.isEmpty
+            else { continue }
+            return token
         }
         return nil
     }
