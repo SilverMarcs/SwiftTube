@@ -41,7 +41,10 @@ actor StreamResolver {
         var lastError: StreamResolutionError?
         while let strategy = attempt {
             do {
-                return try await resolvePlaybackAttempt(videoID: videoID, strategy: strategy)
+                return try await resolveAttempt(
+                    videoID: videoID, strategy: strategy, freshness: .standard,
+                    advancingWithoutCredentials: false
+                )
             } catch let error as StreamResolutionError {
                 if case .cancelled = error { throw error }
                 lastError = error
@@ -58,10 +61,31 @@ actor StreamResolver {
         strategy: PlaybackStrategy,
         freshness: Freshness = .standard
     ) async throws -> PlaybackSource {
-        let strategy = skippingRejected(strategy)
+        try await resolveAttempt(
+            videoID: videoID, strategy: strategy, freshness: freshness,
+            advancingWithoutCredentials: true
+        )
+    }
+
+    /// Without sign-in cookies the authenticated attempt cannot run. The single
+    /// attempt path then runs the next strategy at the caller's freshness, so it
+    /// keeps the cached watch page instead of failing into a revalidating retry.
+    /// The ordered loop advances on its own and passes `false`.
+    private func resolveAttempt(
+        videoID: String,
+        strategy: PlaybackStrategy,
+        freshness: Freshness,
+        advancingWithoutCredentials: Bool
+    ) async throws -> PlaybackSource {
+        var strategy = skippingRejected(strategy)
         do {
             try Task.checkCancellation()
-            guard let context = await YouTubeStreamExtractor.playbackContext(for: strategy) else {
+            var context = await YouTubeStreamExtractor.playbackContext(for: strategy)
+            if context == nil, advancingWithoutCredentials, let next = strategy.next {
+                strategy = next
+                context = await YouTubeStreamExtractor.playbackContext(for: next)
+            }
+            guard let context else {
                 throw StreamResolutionError.noPlayableSource
             }
             if freshness == .revalidate { await extractor.discardCachedBootstrap() }
