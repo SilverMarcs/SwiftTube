@@ -563,7 +563,9 @@ actor YouTubeStreamExtractor {
                 )
             },
             isDRC: format.isDrc ?? false,
-            metadataByteCount: format.indexRange?.end.flatMap { Int($0) }.map { $0 + 1 }
+            // Index ends past the 1 MiB prefix (or absurd values) use the prefix path.
+            metadataByteCount: format.indexRange?.end.flatMap { Int($0) }
+                .flatMap { (0..<1_048_576).contains($0) ? $0 + 1 : nil }
         )
     }
 
