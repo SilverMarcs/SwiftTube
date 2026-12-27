@@ -54,13 +54,69 @@ extension InnerTubeAPI {
     /// When authenticated, uses TVHTML5 on youtubei.googleapis.com so the Bearer
     /// token is accepted; without auth, falls back to the WEB client.
     public func fetchRelatedVideos(videoId: String) async throws -> [Video] {
-        let isAuth = authToken != nil
-        var body = makeBody(client: isAuth ? tvClientContext : webClientContext)
+        guard authToken != nil else {
+            return try await webNextSummary(videoId: videoId).related
+        }
+        var body = makeBody(client: tvClientContext)
         body["videoId"] = videoId
-        let data = isAuth
-            ? try await postTV(endpoint: "next", body: body)
-            : try await post(endpoint: "next", body: body)
+        let data = try await postTV(endpoint: "next", body: body)
         return parseRelatedVideos(from: data)
+    }
+
+    // MARK: - Shared WEB /next
+
+    /// What Cathode reads from a video's WEB `/next` response. The raw JSON
+    /// (~500 KB) isn't kept.
+    struct WebNextSummary: Sendable {
+        let related: [Video]
+        let commentsToken: String?
+    }
+
+    struct WebNextCacheEntry {
+        let created: Date
+        let next: Task<WebNextSummary, Error>
+        var firstCommentsPage: CommentsPage?
+    }
+
+    /// How long a video's WEB `/next` summary and first comments page are reused.
+    static let webNextCacheLifetime: TimeInterval = 10 * 60
+    private static let webNextCacheLimit = 20
+
+    private func pruneWebNextCache() {
+        let now = Date()
+        webNextCache = webNextCache.filter { now.timeIntervalSince($0.value.created) < Self.webNextCacheLifetime }
+        if webNextCache.count > Self.webNextCacheLimit,
+           let oldest = webNextCache.min(by: { $0.value.created < $1.value.created })?.key {
+            webNextCache[oldest] = nil
+        }
+    }
+
+    /// One WEB `/next` per video, shared by related videos and comments. The
+    /// request runs in its own task so one caller's cancellation doesn't fail
+    /// the others; a failed request is dropped so the next caller retries.
+    private func webNextSummary(videoId: String) async throws -> WebNextSummary {
+        pruneWebNextCache()
+        let task: Task<WebNextSummary, Error>
+        if let entry = webNextCache[videoId] {
+            task = entry.next
+        } else {
+            task = Task {
+                var body = self.makeBody(client: self.webClientContext)
+                body["videoId"] = videoId
+                let data = try await self.post(endpoint: "next", body: body)
+                return WebNextSummary(
+                    related: self.parseRelatedVideos(from: data),
+                    commentsToken: self.parseCommentsContinuationToken(from: data)
+                )
+            }
+            webNextCache[videoId] = WebNextCacheEntry(created: Date(), next: task)
+        }
+        do {
+            return try await task.value
+        } catch {
+            if webNextCache[videoId]?.next == task { webNextCache[videoId] = nil }
+            throw error
+        }
     }
 
     // MARK: - Comments
@@ -74,14 +130,17 @@ extension InnerTubeAPI {
     /// Uses the WEB client: calls `/next` with the videoId to extract the
     /// comments continuation token from `engagementPanels`, then fetches comments.
     /// Returns an empty page when comments are disabled or the token is absent.
+    /// The `/next` lookup is shared with related videos, and a non-empty first
+    /// page is reused for `webNextCacheLifetime`.
     public func fetchComments(videoId: String) async throws -> CommentsPage {
-        var body = makeBody(client: webClientContext)
-        body["videoId"] = videoId
-        let nextData = try await post(endpoint: "next", body: body)
-        guard let token = parseCommentsContinuationToken(from: nextData) else {
+        pruneWebNextCache()
+        if let page = webNextCache[videoId]?.firstCommentsPage { return page }
+        guard let token = try await webNextSummary(videoId: videoId).commentsToken else {
             return CommentsPage(comments: [], nextPageToken: nil)
         }
-        return try await fetchMoreComments(continuationToken: token)
+        let page = try await fetchMoreComments(continuationToken: token)
+        if !page.comments.isEmpty { webNextCache[videoId]?.firstCommentsPage = page }
+        return page
     }
 
     /// Fetches the next page of comments using a continuation token from a prior `CommentsPage`.

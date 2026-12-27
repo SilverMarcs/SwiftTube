@@ -31,6 +31,13 @@ public actor InnerTubeAPI {
     nonisolated private let pathMonitor = NWPathMonitor()
     private var lastPathStatus: NWPath.Status? = nil
 
+    // MARK: - WEB /next cache
+    //
+    // Related videos (signed out) and comments both read the same WEB `/next`
+    // response. One request per video serves both, and the first comments page
+    // is kept so reopening comments doesn't refetch. See InnerTubeAPI+Social.
+    var webNextCache: [String: WebNextCacheEntry] = [:]
+
     /// The web client context used to fetch home/search/channel feeds.
     let webClientContext: [String: Any] = [
         "client": [
