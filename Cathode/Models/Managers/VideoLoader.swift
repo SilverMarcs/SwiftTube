@@ -2,9 +2,7 @@
 //  VideoLoader.swift
 //  Cathode
 //
-//  Aggregates the user's subscriptions feed via InnerTube's `fetchSubscriptions()`
-//  — a single authenticated call that returns newest-first videos with view
-//  counts and durations already populated.
+//  Loads the Home recommendation shelves and the Shorts feed from InnerTube.
 //
 
 import SwiftUI
@@ -13,7 +11,6 @@ import SwiftUI
 @Observable
 final class VideoLoader {
 
-    private(set) var videos: [Video] = []
     private(set) var shortVideos: [Video] = []
     private(set) var recommendations: [Video] = []
     private(set) var recommendationRows: [VideoGroup] = []
@@ -22,17 +19,9 @@ final class VideoLoader {
     private var isLoadingMoreRecommendations = false
     private var shelvesLoadingMore: Set<VideoGroup.ID> = []
 
-    /// Re-entry guard for subscriptions pagination.
-    private var isLoadingMore = false
-
-    /// Re-entry guards so the overlapping cold-launch / auth / tab-appear triggers
+    /// Re-entry guard so the overlapping cold-launch / tab-appear triggers
     /// coalesce into a single fetch instead of reloading the whole feed twice.
-    private var isLoadingChannelVideos = false
     private var isLoadingRecommendations = false
-
-    /// Continuation token for the next page of the InnerTube subscriptions feed.
-    /// `nil` once the end of the feed has been reached or before the first load.
-    private(set) var nextPageToken: String?
 
     /// Continuation token for the next page of the Shorts feed (reel_watch_sequence).
     private var shortsPageToken: String?
@@ -41,30 +30,6 @@ final class VideoLoader {
     /// launch prefetch instead of racing it (which flashed an empty state).
     private var shortsLoadTask: Task<Void, Never>?
     private var isLoadingMoreShorts = false
-
-    /// Reloads the subscriptions feed from scratch. Shorts are a separate feed —
-    /// subscription Shorts are dropped here so they don't clutter the Feed grid.
-    func loadAllChannelVideos() async {
-        guard YTTVAuthManager.shared.isSignedIn else { return }
-        if isLoadingChannelVideos { return }
-        isLoadingChannelVideos = true
-        defer { isLoadingChannelVideos = false }
-        do {
-            let group = try await InnerTubeAPI.shared.fetchSubscriptions()
-            nextPageToken = group.nextPageToken
-
-            let regular = regularVideos(group.videos)
-            let sortedVideos = regular.sorted {
-                ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast)
-            }
-
-            withAnimation {
-                self.videos = sortedVideos.removingDuplicates()
-            }
-        } catch {
-            print("Error loading subscriptions: \(error)")
-        }
-    }
 
     /// Loads the TV Shorts feed; `loadMoreShorts()` pages the rest of the sequence.
     func loadShorts() async {
@@ -202,33 +167,6 @@ final class VideoLoader {
         recommendationPageToken = nil
         isLoadingRecommendations = false
         isLoadingMoreRecommendations = false
-    }
-
-    func clearSubscriptions() {
-        self.videos = []
-        self.nextPageToken = nil
-    }
-
-    /// Loads the next page of the subscriptions feed, appending to `videos`.
-    /// No-ops when there is no continuation token or a page load is already in flight.
-    func loadMore() async {
-        guard YTTVAuthManager.shared.isSignedIn else { return }
-        guard let token = nextPageToken, !isLoadingMore else { return }
-        isLoadingMore = true
-        defer { isLoadingMore = false }
-        do {
-            let group = try await InnerTubeAPI.shared.fetchSubscriptions(continuationToken: token)
-            nextPageToken = group.nextPageToken
-
-            let regular = regularVideos(group.videos)
-            let existingIds = Set(self.videos.map(\.id))
-            let regularNew = regular
-                .removingDuplicates()
-                .filter { !existingIds.contains($0.id) }
-            self.videos.append(contentsOf: regularNew)
-        } catch {
-            print("Error loading more subscriptions: \(error)")
-        }
     }
 
     func getMostRecentHistoryVideo() -> Video? {
