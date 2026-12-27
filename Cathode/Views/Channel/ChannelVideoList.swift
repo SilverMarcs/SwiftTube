@@ -75,8 +75,11 @@ struct ChannelVideoList: View {
 
     private func loadChannelVideos() async {
         guard !channelId.isEmpty else { return }
+        // Reuse a cached UC… id so an @handle doesn't cost a resolve_url round trip.
+        var browseId = channelId
+        if let id = channel?.id, id.hasPrefix("UC") { browseId = id }
         do {
-            let (ch, group) = try await InnerTubeAPI.shared.fetchChannel(channelId: channelId)
+            let (ch, group) = try await InnerTubeAPI.shared.fetchChannel(channelId: browseId)
             self.channel = ch
             LibraryStore.shared.remember(ch)
             self.videos = group.videos
