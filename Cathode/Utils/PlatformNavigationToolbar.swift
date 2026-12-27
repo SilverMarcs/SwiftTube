@@ -14,16 +14,21 @@ private struct PlatformNavigationToolbarModifier: ViewModifier {
     }
 }
 
-extension View {
-    #if os(tvOS)
-    func platformNavigationToolbar(titleDisplayMode: ToolbarTitleDisplayMode = .automatic) -> some View {
-        modifier(PlatformNavigationToolbarModifier(titleDisplayMode: .automatic))
+extension ToolbarTitleDisplayMode {
+    /// tvOS hides the navigation bar, so the mode only matters elsewhere.
+    static var platformDefault: Self {
+        #if os(tvOS)
+        .automatic
+        #else
+        .inlineLarge
+        #endif
     }
-    #else
-    func platformNavigationToolbar(titleDisplayMode: ToolbarTitleDisplayMode = .inlineLarge) -> some View {
+}
+
+extension View {
+    func platformNavigationToolbar(titleDisplayMode: ToolbarTitleDisplayMode = .platformDefault) -> some View {
         modifier(PlatformNavigationToolbarModifier(titleDisplayMode: titleDisplayMode))
     }
-    #endif
 }
 
 /// Unified title + single trailing toolbar item that actually renders on tvOS.
@@ -67,22 +72,9 @@ private struct PlatformTopBarModifier<Trailing: View>: ViewModifier {
 }
 
 extension View {
-    #if os(tvOS)
     func platformTopBar<Trailing: View>(
         _ title: String,
-        titleDisplayMode: ToolbarTitleDisplayMode = .automatic,
-        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
-    ) -> some View {
-        modifier(PlatformTopBarModifier(
-            title: title,
-            titleDisplayMode: .automatic,
-            trailing: trailing()
-        ))
-    }
-    #else
-    func platformTopBar<Trailing: View>(
-        _ title: String,
-        titleDisplayMode: ToolbarTitleDisplayMode = .inlineLarge,
+        titleDisplayMode: ToolbarTitleDisplayMode = .platformDefault,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
         modifier(PlatformTopBarModifier(
@@ -91,5 +83,4 @@ extension View {
             trailing: trailing()
         ))
     }
-    #endif
 }

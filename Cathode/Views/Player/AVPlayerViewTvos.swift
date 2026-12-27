@@ -6,16 +6,7 @@ struct AVPlayerViewTvos: View {
 
     var body: some View {
         if let error = manager.playbackError {
-            ContentUnavailableView {
-                Label("Can't Play This Video", systemImage: "exclamationmark.triangle.fill")
-            } description: {
-                Text(error)
-            } actions: {
-                Button("Retry") {
-                    manager.retryPlayback()
-                }
-                .buttonStyle(.borderedProminent)
-            }
+            PlaybackErrorView(message: error) { manager.retryPlayback() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black)
             .ignoresSafeArea()

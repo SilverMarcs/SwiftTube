@@ -14,16 +14,7 @@ struct AVPlayerViewMac: View {
                 UniversalProgressView()
                     .background(.black)
             } else if let error = videoManager.playbackError {
-                ContentUnavailableView {
-                    Label("Can't Play This Video", systemImage: "exclamationmark.triangle.fill")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Retry") {
-                        videoManager.retryPlayback()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+                PlaybackErrorView(message: error) { videoManager.retryPlayback() }
             } else if let player = videoManager.player {
                 AVPlayerMac(player: player)
                     .task(id: player.timeControlStatus) {
