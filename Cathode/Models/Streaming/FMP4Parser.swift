@@ -94,9 +94,9 @@ nonisolated enum FMP4Parser {
         throw FMP4ParseError.rangeNotSupported(statusCode: lastStatusCode)
     }
 
-    /// Checks byte offsets beyond the one-megabyte metadata prefix. YouTube can
-    /// allow that prefix and then
-    /// return 403 for the first media range that crosses it, causing playback
+    /// Checks byte offsets beyond the first megabyte. YouTube can allow the
+    /// first megabyte and then return 403 for the first media range that
+    /// crosses it, causing playback
     /// to die roughly a minute later despite a successful initial preflight.
     static func preflightMediaAccess(
         url: URL,
@@ -193,8 +193,10 @@ nonisolated enum FMP4Parser {
     }
 
     private static func assemble(moovEnd: Int?, sidxInfo: (start: Int, end: Int)?, sidx: ParsedSidx) throws -> FMP4Info {
-        // HLS init segment = ftyp + moov bytes from start.
-        let initSize = moovEnd ?? sidxInfo?.start ?? 0
+        // HLS init segment = ftyp + moov bytes from start. Without moov the
+        // init segment can't play, so an exact indexRange fetch that ends
+        // before moov falls back to the full prefix instead.
+        guard let initSize = moovEnd else { throw FMP4ParseError.truncated }
 
         // sidx.firstOffset is from the end of the sidx box.
         guard let sidxEnd = sidxInfo?.end else { throw FMP4ParseError.missingSidx }
