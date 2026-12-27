@@ -9,8 +9,16 @@ extension InnerTubeAPI {
         let resolvedId = try await channelId.hasPrefix("@") ? resolveChannelHandle(channelId) : channelId
         var body = makeBody(client: webClientContext)
         body["browseId"] = resolvedId
+        // Videos tab: ~130 KB / 1.5 MB JSON vs ~0.6 MB / 7.5 MB for the Home
+        // tab, with the same header and a continuation that pages cleanly.
+        body["params"] = "EgZ2aWRlb3PyBgQKAjoA"
         let data = try await post(endpoint: "browse", body: body)
-        return try parseChannel(from: data, channelId: resolvedId)
+        let (channel, videos) = try parseChannel(from: data, channelId: resolvedId)
+        if !videos.videos.isEmpty { return (channel, videos) }
+        // Channels without a Videos tab (e.g. Shorts- or live-only): fall back to Home.
+        body["params"] = nil
+        let fallback = try await post(endpoint: "browse", body: body)
+        return try parseChannel(from: fallback, channelId: resolvedId)
     }
 
     /// Lightweight channel header fetch (avatar + subscriber count + description),
