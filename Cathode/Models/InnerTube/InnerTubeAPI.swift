@@ -3,9 +3,7 @@ import Network
 
 // MARK: - InnerTubeAPI
 //
-// Implements a subset of the unofficial YouTube InnerTube API used by
-// the Android SmartTube client (MediaServiceCore). This layer replaces
-// the Java-based youtubeapi module.
+// Implements a subset of YouTube's unofficial InnerTube API.
 //
 // References:
 //   https://github.com/LuanRT/YouTube.js/blob/main/src/core/clients/Web.ts
@@ -60,21 +58,16 @@ public actor InnerTubeAPI {
     let playerBaseURL = URL(string: "https://youtubei.googleapis.com/youtubei/v1")!
     // Public InnerTube API key embedded in YouTube's own web client JS — not a developer secret.
     // nosec: false positive — this key is published by Google in youtube.com/s/player JS.
-    // Used only for unauthenticated requests (aligned to Android RetrofitOkHttpHelper pattern).
+    // Used only for unauthenticated requests.
     let apiKey = InnerTubeClients.apiKey
-    // Note: TV key (AIzaSyDCU8...) is defined in Android as API_KEY_OLD and never used.
 
-    /// Request timeout for all InnerTube API calls (NW-4-FIX).
-    /// Set to 30 s to fail fast on slow/throttled youtubei.googleapis.com requests.
-    /// Firebase issue 709b3e91 showed a 2m48s hang when this was left at the OS default.
+    /// Request timeout for all InnerTube API calls. 30 s fails fast on
+    /// slow/throttled youtubei.googleapis.com requests, which hung for minutes
+    /// at the OS default, while tolerating slow cellular connections.
     static let requestTimeoutInterval: TimeInterval = 30
 
     public init() {
         let config = URLSessionConfiguration.default
-        // NW-4-FIX: 30 s request timeout. Slow/throttled youtubei.googleapis.com requests
-        // previously hung for over 2 minutes (Firebase issue 709b3e91) because the OS default
-        // (60 s) was too permissive. 30 s is a good balance between fast failure on truly
-        // stuck requests and tolerance for temporarily slow cellular connections.
         config.timeoutIntervalForRequest = Self.requestTimeoutInterval
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = true
