@@ -29,7 +29,9 @@ public final class YTCookieAuth {
     private var interactiveSignIn = false
 #if canImport(WebKit)
     let dataStore = WKWebsiteDataStore.default()
-    private let browser = YTSessionWebRefresher(dataStore: .default())
+    /// Created on first use: its WKWebView starts WebKit's helper processes,
+    /// which a user without a cookie sign-in never needs.
+    @ObservationIgnored private lazy var browser = YTSessionWebRefresher(dataStore: .default())
 #endif
 
     private init() {
@@ -114,7 +116,10 @@ public final class YTCookieAuth {
     /// renewal on supported platforms; tvOS renews from HTTP response cookies.
     func validateAndRenew(force: Bool = false) async {
         await refreshSignInState()
-        guard !interactiveSignIn, let current, !current.signedOut else { return }
+        // A jar of only visitor cookies (no SID/SAPISID family, valid or not)
+        // can never pass the history check, so there is nothing to renew.
+        guard !interactiveSignIn, let current, !current.signedOut,
+              current.cookies.contains(where: \.isCredential) else { return }
         if let validationTask { await validationTask.value; return }
         let interval: TimeInterval = historySyncStatus == .authenticated ? 6 * 60 * 60 : 60
         if !force, let lastValidationAttempt, Date().timeIntervalSince(lastValidationAttempt) < interval { return }
