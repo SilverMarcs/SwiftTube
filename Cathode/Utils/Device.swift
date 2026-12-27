@@ -1,10 +1,3 @@
-//
-//  Device.swift
-//  SwiftTube
-//
-//  Adapted from the FinStream project — device-idiom checks for platform-adaptive UI.
-//
-
 import SwiftUI
 
 public enum Device {

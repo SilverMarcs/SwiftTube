@@ -2,9 +2,8 @@ import SwiftUI
 import SwiftMediaViewer
 
 /// tvOS player info tab listing the current video's related / "up next" videos
-/// (from `VideoManager.upNextVideos`, sourced from InnerTube's `/next`). Reuses
-/// the horizontal-rail card UI from the former channel-videos tab; selecting a
-/// card follows the standard `PlayVideoButton` flow.
+/// (from `VideoManager.upNextVideos`, sourced from InnerTube's `/next`). Selecting
+/// a card follows the standard `PlayVideoButton` flow.
 struct PlayerRelatedTab: View {
     @Environment(VideoManager.self) private var videoManager
 

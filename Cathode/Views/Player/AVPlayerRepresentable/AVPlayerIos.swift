@@ -1,10 +1,3 @@
-//
-//  AVPlayerIos.swift
-//  SwiftJelly
-//
-//  Created by Zabir Raihan on 10/07/2025.
-//
-
 import SwiftUI
 
 /// Shows the shared player view controller inline. `VideoManager` keeps its

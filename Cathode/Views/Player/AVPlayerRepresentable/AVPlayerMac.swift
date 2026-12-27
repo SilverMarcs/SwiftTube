@@ -1,10 +1,3 @@
-//
-//  AVPlayerMac.swift
-//  SwiftJelly
-//
-//  Created by Zabir Raihan on 10/07/2025.
-//
-
 import SwiftUI
 import AVKit
 

@@ -1,9 +1,3 @@
-//
-//  HistoryView.swift
-//
-//  Created by Zabir Raihan on 29/09/2025.
-//
-
 import SwiftUI
 
 struct HistoryView: View {

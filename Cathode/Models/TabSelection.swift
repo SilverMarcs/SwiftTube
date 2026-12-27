@@ -1,10 +1,3 @@
-//
-//  TabSelection.swift
-//  SwiftTube
-//
-//  Created by Zabir Raihan on 17/10/2025.
-//
-
 import SwiftUI
 
 enum TabSelection: String {
