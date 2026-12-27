@@ -595,6 +595,13 @@ final class VideoManager {
         let plannedResumeAt = resumePosition(for: video)
         guard let strategy = playbackSession?.strategy else { return }
 
+        #if !os(macOS)
+        // Download Now Playing artwork while the stream resolves.
+        let artworkURL = (currentVideo ?? video).thumbnailURL
+        let artworkDownload = Task { await PlayerMetadataBuilder.loadArtwork(from: artworkURL) }
+        defer { artworkDownload.cancel() }
+        #endif
+
         let source: PlaybackSource
         do {
             source = try await StreamResolver.shared.resolvePlaybackAttempt(
@@ -659,12 +666,15 @@ final class VideoManager {
         )
 
         #if !os(macOS)
-        let externalMetadata = await PlayerMetadataBuilder.externalMetadata(for: currentVideo ?? video)
+        let artwork = await PlayerMetadataBuilder.artwork(from: artworkDownload, timeout: .seconds(2))
         guard !Task.isCancelled,
               isCurrent(token),
               player?.currentItem === playerItem
         else { return }
-        playerItem.externalMetadata = externalMetadata
+        playerItem.externalMetadata = PlayerMetadataBuilder.externalMetadata(
+            for: currentVideo ?? video,
+            artwork: artwork
+        )
         #endif
 
         await applyPreferredAudioSelection(

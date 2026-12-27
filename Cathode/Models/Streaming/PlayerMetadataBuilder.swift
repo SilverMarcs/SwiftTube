@@ -13,12 +13,14 @@ enum PlayerMetadataBuilder {
     /// Artwork goes first so the Info pane has its dominant image, then
     /// title/subtitle/description and supporting fields. Redundancy across
     /// common/quickTime/iTunes spaces is intentional — Now Playing strip, Info
-    /// pane, and AirPlay receivers each read different keys.
-    static func externalMetadata(for video: Video) async -> [AVMetadataItem] {
+    /// pane, and AirPlay receivers each read different keys. `artwork` comes
+    /// from `loadArtwork(from:)`, started early so the download overlaps
+    /// stream resolution.
+    static func externalMetadata(for video: Video, artwork: Data?) -> [AVMetadataItem] {
         var metadata: [AVMetadataItem] = []
 
-        if let data = await loadArtwork(from: video.thumbnailURL) {
-            metadata.append(makeArtworkItem(data))
+        if let artwork {
+            metadata.append(makeArtworkItem(artwork))
         }
 
         metadata.append(makeItem(.commonIdentifierTitle, video.title))
@@ -113,7 +115,28 @@ enum PlayerMetadataBuilder {
         return item
     }
 
-    private static func loadArtwork(from url: URL?) async -> Data? {
+    /// Waits up to `timeout` for an artwork download, cancelling it and
+    /// returning nil if it takes longer. Cancelling the caller cancels it too.
+    static func artwork(from download: Task<Data?, Never>, timeout: Duration) async -> Data? {
+        await withTaskGroup(of: Data?.self) { group in
+            group.addTask {
+                await withTaskCancellationHandler {
+                    await download.value
+                } onCancel: {
+                    download.cancel()
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    static func loadArtwork(from url: URL?) async -> Data? {
         guard let url else { return nil }
         do {
             let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)
