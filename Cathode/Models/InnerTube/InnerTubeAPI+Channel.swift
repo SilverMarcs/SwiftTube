@@ -14,15 +14,24 @@ extension InnerTubeAPI {
     }
 
     /// Lightweight channel header fetch (avatar + subscriber count + description),
-    /// without loading the video grid. Uses the About tab params.
+    /// without loading the video grid. Requests the channel's search tab with no
+    /// query (params `EgZzZWFyY2jyBgQKAloA`): it carries the same header as the
+    /// full channel page at ~12 KB on the wire instead of ~0.5 MB. (The About
+    /// tab params `EgVhYm91dA==` are ignored and return the full Home page.)
+    /// Falls back to the plain channel page if the header comes back empty.
     public func fetchChannelInfo(channelId: String) async throws -> Channel {
         let resolvedId = try await channelId.hasPrefix("@") ? resolveChannelHandle(channelId) : channelId
         var body = makeBody(client: webClientContext)
         body["browseId"] = resolvedId
-        body["params"] = "EgVhYm91dA=="  // About tab — header only, no video grid
+        body["params"] = "EgZzZWFyY2jyBgQKAloA"  // Search tab, no query: header only
         let data = try await post(endpoint: "browse", body: body)
         let (channel, _) = try parseChannel(from: data, channelId: resolvedId)
-        return channel
+        if !channel.title.isEmpty || channel.thumbnailURL != nil {
+            return channel
+        }
+        body["params"] = nil
+        let fallback = try await post(endpoint: "browse", body: body)
+        return try parseChannel(from: fallback, channelId: resolvedId).0
     }
 
     public func fetchChannelVideos(channelId: String, continuationToken: String? = nil) async throws -> VideoGroup {
