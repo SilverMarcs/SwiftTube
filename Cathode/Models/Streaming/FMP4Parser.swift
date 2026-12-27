@@ -35,14 +35,41 @@ nonisolated enum FMP4ParseError: Error, CustomStringConvertible {
 nonisolated enum FMP4Parser {
 
     /// Fetches a prefix of the file via HTTP Range and parses ftyp/moov/sidx.
+    /// `metadataBytes` is the exact ftyp+moov+sidx length from the player
+    /// response's indexRange; when it is known only those bytes are fetched,
+    /// and the fixed prefix is the fallback if they turn out to be incomplete.
     static func parse(
         url: URL,
         requestHeaders: [String: String] = [:],
+        metadataBytes: Int? = nil,
         prefixBytes: Int = 1_048_576
+    ) async throws -> FMP4Info {
+        if let metadataBytes, metadataBytes > 0 {
+            do {
+                return try await parsePrefix(
+                    url: url,
+                    requestHeaders: requestHeaders,
+                    byteCount: metadataBytes
+                )
+            } catch FMP4ParseError.truncated, FMP4ParseError.missingSidx {
+                // Fall back to the fixed prefix below.
+            }
+        }
+        return try await parsePrefix(
+            url: url,
+            requestHeaders: requestHeaders,
+            byteCount: prefixBytes
+        )
+    }
+
+    private static func parsePrefix(
+        url: URL,
+        requestHeaders: [String: String],
+        byteCount: Int
     ) async throws -> FMP4Info {
         var req = URLRequest(url: url)
         req.httpShouldHandleCookies = false
-        req.setValue("bytes=0-\(prefixBytes - 1)", forHTTPHeaderField: "Range")
+        req.setValue("bytes=0-\(byteCount - 1)", forHTTPHeaderField: "Range")
         for (header, value) in requestHeaders {
             req.setValue(value, forHTTPHeaderField: header)
         }

@@ -17,6 +17,9 @@ nonisolated struct YouTubeStream: Sendable {
     let requestHeaders: [String: String]
     let audioTrack: YouTubeAudioTrackMetadata?
     let isDRC: Bool
+    /// Bytes from the start of the file through the end of its sidx box, when
+    /// the player response reports indexRange.
+    let metadataByteCount: Int?
 
     var videoCodec: String? {
         codecs.first { $0.hasPrefix("avc1.") || $0.hasPrefix("av01.") }

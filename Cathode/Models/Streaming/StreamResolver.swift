@@ -167,11 +167,13 @@ actor StreamResolver {
         Self.logger.info("Preparing adaptive client=\(String(describing: pair.video.clientKind), privacy: .public) height=\(pair.video.height ?? 0, privacy: .public)")
         async let videoInfo = FMP4Parser.parse(
             url: pair.video.url,
-            requestHeaders: pair.video.requestHeaders
+            requestHeaders: pair.video.requestHeaders,
+            metadataBytes: pair.video.metadataByteCount
         )
         async let audioInfo = FMP4Parser.parse(
             url: pair.audio.url,
-            requestHeaders: pair.audio.requestHeaders
+            requestHeaders: pair.audio.requestHeaders,
+            metadataBytes: pair.audio.metadataByteCount
         )
         let (parsedVideo, parsedAudio) = try await (videoInfo, audioInfo)
         async let videoAccess: Void = FMP4Parser.preflightMediaAccess(
