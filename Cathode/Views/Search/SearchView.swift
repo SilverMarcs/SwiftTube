@@ -20,8 +20,9 @@ struct SearchView: View {
     @FocusState private var isSearchFocused: Bool
 
     // Combined ID — changing either text or scope cancels and restarts the task.
+    // Uses the trimmed text so a trailing space doesn't re-run the same search.
     private var searchQuery: SearchQuery {
-        SearchQuery(text: searchText, scope: searchScope)
+        SearchQuery(text: query, scope: searchScope)
     }
 
     private var query: String { searchText.trimmingCharacters(in: .whitespaces) }
@@ -75,8 +76,11 @@ struct SearchView: View {
             lastCompletedQuery = nil
             clearResults()
             guard !query.isEmpty else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
+            // Debounce only network scopes; Bookmarks/History filter locally.
+            if isRemoteScope {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+            }
             await performSearch()
         }
     }
