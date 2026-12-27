@@ -43,6 +43,7 @@ final class LibraryStore {
     private var isLoadingMoreHistory = false
 
     private var refreshTask: Task<Void, Never>?
+    private var watchLaterRefreshTask: Task<Void, Never>?
     private var historyRefreshTask: Task<Void, Never>?
     private var scheduledHistoryRefresh: Task<Void, Never>?
 
@@ -66,23 +67,42 @@ final class LibraryStore {
         refreshTask = nil
     }
 
+    /// The three lists are independent requests writing separate state, so
+    /// they run concurrently: launch waits for the slowest, not the sum.
     private func performRefresh() async {
+        async let channels: Void = refreshSubscribedChannels()
+        async let watchLater: Void = refreshWatchLater()
+        async let history: Void = refreshHistory()
+        _ = await (channels, watchLater, history)
+    }
 
+    private func refreshSubscribedChannels() async {
         do {
             let channels = try await InnerTubeAPI.shared.fetchSubscribedChannels()
             self.subscribedChannels = channels
             for ch in channels { remember(ch) }
         } catch {
         }
+    }
 
-        do {
-            let group = try await InnerTubeAPI.shared.fetchPlaylistVideos(playlistId: "WL", continuationToken: nil)
-            self.watchLater = group.videos
-            self.watchLaterNextPageToken = group.nextPageToken
-        } catch {
+    /// Refresh only Watch Later, for the Bookmarks screen.
+    func refreshWatchLater() async {
+        guard YTTVAuthManager.shared.isSignedIn else { return }
+        if let existing = watchLaterRefreshTask {
+            await existing.value
+            return
         }
-
-        await refreshHistory()
+        let task = Task {
+            do {
+                let group = try await InnerTubeAPI.shared.fetchPlaylistVideos(playlistId: "WL", continuationToken: nil)
+                self.watchLater = group.videos
+                self.watchLaterNextPageToken = group.nextPageToken
+            } catch {
+            }
+        }
+        watchLaterRefreshTask = task
+        await task.value
+        watchLaterRefreshTask = nil
     }
 
     /// Refresh only history when opening it or after the final progress report.
