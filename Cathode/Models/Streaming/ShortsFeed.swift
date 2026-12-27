@@ -17,6 +17,10 @@ final class ShortsFeed: SMVVideoFeed {
     @ObservationIgnored private weak var observedPlayer: AVPlayer?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+    /// The Short after the current one, resolved ahead so a swipe starts
+    /// playing without waiting on extraction.
+    @ObservationIgnored private var prefetched: (id: String, playback: ShortPlaybackModel)?
+    @ObservationIgnored private var prefetchTask: Task<Void, Never>?
 
     init(loader: VideoLoader) {
         self.loader = loader
@@ -50,7 +54,13 @@ final class ShortsFeed: SMVVideoFeed {
 
     func activate(_ video: Video) async {
         if activeVideo?.id != video.id {
-            activePlayback = ShortPlaybackModel()
+            if let prefetched, prefetched.id == video.id {
+                activePlayback = prefetched.playback
+                prefetchTask = nil
+            } else {
+                activePlayback = ShortPlaybackModel()
+            }
+            prefetched = nil
             activeVideo = video
         }
         if let expiry = activePlayback.source?.expiresAt, expiry <= .now {
@@ -58,6 +68,20 @@ final class ShortsFeed: SMVVideoFeed {
         } else {
             await activePlayback.resolveIfNeeded(videoID: video.id)
         }
+        guard activeVideo?.id == video.id else { return }
+        prefetchShort(after: video.id)
+    }
+
+    private func prefetchShort(after id: String) {
+        guard let index = loader.shortVideos.firstIndex(where: { $0.id == id }),
+              loader.shortVideos.indices.contains(index + 1)
+        else { return }
+        let nextID = loader.shortVideos[index + 1].id
+        guard prefetched?.id != nextID else { return }
+        prefetchTask?.cancel()
+        let playback = ShortPlaybackModel()
+        prefetched = (nextID, playback)
+        prefetchTask = Task { await playback.resolveIfNeeded(videoID: nextID) }
     }
 
     func playerChanged(id: String, player: AVPlayer?) {
