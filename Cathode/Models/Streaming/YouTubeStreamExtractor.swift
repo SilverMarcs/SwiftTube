@@ -101,6 +101,13 @@ actor YouTubeStreamExtractor {
                 let audioTrack: AudioTrack?
                 let isDrc: Bool?
                 let drmFamilies: [String]?
+                let indexRange: ByteRange?
+
+                // Only the inclusive end offset is needed: ftyp, moov and sidx
+                // always start at byte 0.
+                struct ByteRange: Decodable, Sendable {
+                    let end: String?
+                }
 
                 struct AudioTrack: Decodable, Sendable {
                     let displayName: String
@@ -555,7 +562,8 @@ actor YouTubeStreamExtractor {
                     isAutoDubbed: $0.isAutoDubbed ?? false
                 )
             },
-            isDRC: format.isDrc ?? false
+            isDRC: format.isDrc ?? false,
+            metadataByteCount: format.indexRange?.end.flatMap { Int($0) }.map { $0 + 1 }
         )
     }
 
