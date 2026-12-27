@@ -48,13 +48,13 @@ struct BookmarkFullView: View {
                 Task { await LibraryStore.shared.loadMoreWatchLater() }
             },
             onRefresh: {
-                await LibraryStore.shared.refresh()
+                await LibraryStore.shared.refreshWatchLater()
             }
         )
         .platformTopBar("Bookmarks") {
-            RefreshButton { await LibraryStore.shared.refresh() }
+            RefreshButton { await LibraryStore.shared.refreshWatchLater() }
         }
         .contentMargins(.top, 5)
-        .task { await LibraryStore.shared.refresh() }
+        .task { await LibraryStore.shared.refreshWatchLater() }
     }
 }
