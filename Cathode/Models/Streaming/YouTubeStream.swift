@@ -1,13 +1,7 @@
 import Foundation
 
 nonisolated struct YouTubeStream: Sendable {
-    enum ClientKind: Hashable, Sendable {
-        case visionOS
-        case authenticatedEmbedded
-    }
-
     let url: URL
-    let clientKind: ClientKind
     let itag: Int
     let codecs: [String]
     let bitrate: Int

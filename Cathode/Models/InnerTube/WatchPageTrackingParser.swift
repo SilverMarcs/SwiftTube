@@ -59,8 +59,7 @@ nonisolated enum WatchPageTrackingParser {
     }
 
     /// Returns the balanced JSON object starting at `text`'s first `{`,
-    /// skipping braces inside strings. Also used by
-    /// `YouTubeEmbeddedPlayerConfiguration` for `ytcfg.set({...})`.
+    /// skipping braces inside strings.
     static func jsonObject(in text: Substring) -> Data? {
         var depth = 0
         var inString = false

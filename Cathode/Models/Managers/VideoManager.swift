@@ -407,7 +407,6 @@ final class VideoManager {
         loadWasInterruptedByBackground = false
         manifestBackedItemNeedsRecovery = false
         session.intent = .playing
-        session.resetStrategy()
         playbackSession = session
 
         player?.pause()
@@ -616,7 +615,6 @@ final class VideoManager {
     ) async {
         guard isCurrent(token), !Task.isCancelled else { return }
         let plannedResumeAt = resumePosition(for: video)
-        guard let strategy = playbackSession?.strategy else { return }
 
         #if !os(macOS)
         // Download Now Playing artwork while the stream resolves.
@@ -627,9 +625,8 @@ final class VideoManager {
 
         let source: PlaybackSource
         do {
-            source = try await StreamResolver.shared.resolvePlaybackAttempt(
+            source = try await StreamResolver.shared.resolvePlaybackSource(
                 videoID: video.id,
-                strategy: strategy,
                 freshness: freshness
             )
         } catch let error as StreamResolutionError {
@@ -653,7 +650,6 @@ final class VideoManager {
 
         session.phase = .installing
         session.source = source
-        if let strategy = source.strategy { session.adopt(strategy) }
         playbackSession = session
         if let details = source.details, currentVideo?.id == video.id {
             currentVideo = currentVideo?.filling(from: details)
@@ -699,12 +695,6 @@ final class VideoManager {
             artwork: artwork
         )
         #endif
-
-        await applyPreferredAudioSelection(
-            to: playerItem,
-            source: source,
-            token: token
-        )
 
         if let resumeAt = plannedResumeAt {
             let time = CMTime(seconds: resumeAt, preferredTimescale: 600)
@@ -796,47 +786,6 @@ final class VideoManager {
         )
     }
 
-    private func applyPreferredAudioSelection(
-        to item: AVPlayerItem,
-        source: PlaybackSource,
-        token: PlaybackLoadToken
-    ) async {
-        guard source.kind == .nativeHLS else { return }
-        let group = try? await item.asset.loadMediaSelectionGroup(for: .audible)
-
-        guard let group, group.options.count > 1 else { return }
-
-        guard let preferredOption = group.options.max(by: {
-                  Self.audioPreference(for: $0) < Self.audioPreference(for: $1)
-              }),
-              !Task.isCancelled,
-              isCurrent(token),
-              player?.currentItem === item
-        else { return }
-
-        player?.appliesMediaSelectionCriteriaAutomatically = false
-        item.select(preferredOption, in: group)
-    }
-
-    private static func audioPreference(for option: AVMediaSelectionOption) -> Int {
-        let name = option.displayName
-        let isOriginal = option.hasMediaCharacteristic(.isOriginalContent)
-            || name.localizedStandardContains("original")
-        if isOriginal { return 4 }
-
-        let languageTag = (option.extendedLanguageTag ?? option.locale?.identifier ?? "")
-            .lowercased()
-        let isEnglish = languageTag == "en"
-            || languageTag.hasPrefix("en-")
-            || languageTag.hasPrefix("en_")
-        let isDubbed = option.hasMediaCharacteristic(.dubbedTranslation)
-            || option.hasMediaCharacteristic(.voiceOverTranslation)
-            || name.localizedStandardContains("dubbed")
-        if isEnglish && !isDubbed { return 3 }
-        if isEnglish { return 2 }
-        return isDubbed ? 0 : 1
-    }
-
     private func resumePosition(for video: Video) -> Double? {
         if let trackedPosition = playbackSession?.position.seconds,
            trackedPosition > 0.25 {
@@ -857,15 +806,6 @@ final class VideoManager {
               var session = playbackSession,
               session.id == sessionID
         else { return }
-
-        if session.advanceToNextStrategy() {
-            // Keep the player, play intent, and last healthy position while the
-            // second source is resolved. A load token rejects late first-item events.
-            playbackSession = session
-            player?.pause()
-            startLoading(video, freshness: .revalidate)
-            return
-        }
 
         loadingWatchdogTask?.cancel()
         loadingWatchdogTask = nil

@@ -1,41 +1,15 @@
 import Foundation
 import OSLog
 
-/// Fetches media URLs using an app-owned transport and explicit client policy.
-/// Authentication cookies stay in `YTCookieAuth` and are attached only to the
-/// clients that require them; extraction never edits or reads
-/// `HTTPCookieStorage.shared` and has no process-wide JavaScript cache.
+/// Fetches anonymous visionOS-client media URLs using an app-owned transport.
+/// Those URLs carry no n/signature challenge, so no player JavaScript runs.
+/// Extraction never edits or reads `HTTPCookieStorage.shared`.
 actor YouTubeStreamExtractor {
     static let shared = YouTubeStreamExtractor()
-
-    private enum PlayerAuthentication: Sendable {
-        case none
-        case cookie(CookieAuthentication)
-    }
-
-    private struct Client: Sendable {
-        let kind: YouTubeStream.ClientKind
-        let name: String
-        let nameID: String
-        let version: String
-        let userAgent: String
-        let deviceMake: String?
-        let deviceModel: String?
-        let osName: String?
-        let osVersion: String?
-        let prefersNativeHLS: Bool
-        let allowsAdaptiveDirectURLs: Bool
-    }
 
     struct WatchBootstrap: Sendable {
         let visitorData: String
         let signatureTimestamp: Int
-        let playerJavaScriptURL: URL
-    }
-
-    private struct CookieAuthentication: Sendable {
-        let authorization: String
-        let cookies: String
     }
 
     private struct PlayerRequest: Encodable {
@@ -47,7 +21,6 @@ actor YouTubeStreamExtractor {
 
         struct Context: Encodable {
             let client: ClientContext
-            let thirdParty: YouTubeEmbeddedPlayerConfiguration.ThirdParty?
         }
 
         struct ClientContext: Encodable {
@@ -61,7 +34,6 @@ actor YouTubeStreamExtractor {
             let osVersion: String?
             let userAgent: String
             let visitorData: String?
-            let platform: String?
         }
 
         struct PlaybackContext: Encodable {
@@ -70,7 +42,6 @@ actor YouTubeStreamExtractor {
             struct ContentPlaybackContext: Encodable {
                 let html5Preference = "HTML5_PREF_WANTS"
                 let signatureTimestamp: Int
-                let encryptedHostFlags: String?
             }
         }
     }
@@ -97,7 +68,6 @@ actor YouTubeStreamExtractor {
                 let bitrate: Int?
                 let width: Int?
                 let height: Int?
-                let signatureCipher: String?
                 let audioTrack: AudioTrack?
                 let isDrc: Bool?
                 let drmFamilies: [String]?
@@ -118,27 +88,10 @@ actor YouTubeStreamExtractor {
         }
     }
 
-    private struct ClientResponse: Sendable {
-        let client: Client
-        let response: PlayerResponse
-    }
-
     private struct StreamIdentity: Hashable {
-        let clientKind: YouTubeStream.ClientKind
         let itag: Int
         let audioTrackID: String?
         let isDRC: Bool
-    }
-
-    private struct NativeHLSCandidate: Sendable {
-        let client: Client
-        let challenge: YouTubePlayerURLSigner.Challenge
-    }
-
-    private struct FormatCandidate: Sendable {
-        let client: Client
-        let format: PlayerResponse.StreamingData.Format
-        let challenge: YouTubePlayerURLSigner.Challenge
     }
 
     private static let playbackItags: Set<Int> = [
@@ -148,182 +101,51 @@ actor YouTubeStreamExtractor {
         298, 299,
     ]
 
-    // Normal playback keeps its existing anonymous visionOS policy.
-    private static let localClient = Client(
-        kind: .visionOS,
-        name: InnerTubeClients.VisionOS.name,
-        nameID: InnerTubeClients.VisionOS.nameID,
-        version: InnerTubeClients.VisionOS.version,
-        userAgent: InnerTubeClients.VisionOS.userAgent,
-        deviceMake: InnerTubeClients.VisionOS.deviceMake,
-        deviceModel: InnerTubeClients.VisionOS.deviceModel,
-        osName: InnerTubeClients.VisionOS.osName,
-        osVersion: InnerTubeClients.VisionOS.osVersion,
-        prefersNativeHLS: false,
-        allowsAdaptiveDirectURLs: true
-    )
-
-    // Authenticated embedded-player HLS is the first remote playback attempt.
-    private static let authenticatedClient = Client(
-        kind: .authenticatedEmbedded, name: "WEB_EMBEDDED_PLAYER", nameID: "56",
-        version: "2.20260708.00.00", userAgent: InnerTubeClients.WebSafari.userAgent,
-        deviceMake: nil, deviceModel: nil, osName: nil, osVersion: nil,
-        prefersNativeHLS: true, allowsAdaptiveDirectURLs: false
-    )
-
     private static let bootstrapUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
     private static let logger = Logger(subsystem: "com.SilverMarcs.SwiftTube", category: "StreamExtraction")
 
     private let session: URLSession
-    private let urlSigner: YouTubePlayerURLSigner
-    private var cachedBootstrap: (isSignedIn: Bool, bootstrap: WatchBootstrap, fetchedAt: Date)?
+    private var cachedBootstrap: (bootstrap: WatchBootstrap, fetchedAt: Date)?
 
-    init(
-        session: URLSession = YouTubeMediaTransport.session,
-        urlSigner: YouTubePlayerURLSigner? = nil
-    ) {
+    init(session: URLSession = YouTubeMediaTransport.session) {
         self.session = session
-        self.urlSigner = urlSigner ?? .shared
     }
 
-    @MainActor
-    static func playbackContext(for strategy: PlaybackStrategy) async -> YouTubePlaybackContext? {
-        guard strategy == .authenticatedEmbedded else { return .anonymous }
-        let auth = YTCookieAuth.shared
-        await auth.refreshSignInState()
-        guard let url = URL(string: "https://www.youtube.com"),
-              let authorization = auth.sapisidHashAuthorization(), !authorization.isEmpty,
-              let cookies = auth.cookieHeader(for: url), !cookies.isEmpty
-        else { return nil }
-        return YouTubePlaybackContext(strategy: .authenticatedEmbedded,
-                                      authorization: authorization, cookies: cookies)
-    }
-
-    func extract(
-        videoID: String,
-        context: YouTubePlaybackContext = .anonymous
-    ) async throws -> YouTubeStreamExtraction {
+    func extract(videoID: String) async throws -> YouTubeStreamExtraction {
         do {
             try Task.checkCancellation()
-            let client: Client = switch context.strategy {
-            case .visionOS: Self.localClient
-            case .authenticatedEmbedded: Self.authenticatedClient
-            }
-            let authentication: PlayerAuthentication
-            if let authorization = context.authorization, let cookies = context.cookies {
-                authentication = .cookie(CookieAuthentication(authorization: authorization, cookies: cookies))
-            } else {
-                authentication = .none
-            }
-            // Each attempt pins one client and credential snapshot. The caller
-            // advances to anonymous extraction only after this attempt fails.
-            let bootstrap = try await watchBootstrap(
-                videoID: videoID, cookies: context.cookies
-            )
-            let response = try await Self.fetch(videoID: videoID, client: client,
-                                                bootstrap: bootstrap, authentication: authentication,
-                                                session: session)
+            let bootstrap = try await watchBootstrap(videoID: videoID)
+            let response = try await Self.fetch(videoID: videoID, bootstrap: bootstrap, session: session)
             try Task.checkCancellation()
             guard response.videoDetails?.videoId == nil || response.videoDetails?.videoId == videoID else {
                 throw StreamExtractionError.invalidResponse
             }
-            let matchingResponses = [ClientResponse(client: client, response: response)]
-            for clientResponse in matchingResponses {
-                let streamingData = clientResponse.response.streamingData
-                Self.logger.info("Player client=\(clientResponse.client.name, privacy: .public) status=\(clientResponse.response.playabilityStatus?.status ?? "none", privacy: .public) formats=\((streamingData?.formats ?? []).count, privacy: .public) adaptive=\((streamingData?.adaptiveFormats ?? []).count, privacy: .public) hls=\(streamingData?.hlsManifestUrl != nil, privacy: .public)")
-            }
-            let nativeHLSCandidates = matchingResponses
-                .filter(\.client.prefersNativeHLS)
-                .compactMap { clientResponse -> NativeHLSCandidate? in
-                    guard let rawURL = clientResponse.response.streamingData?.hlsManifestUrl,
-                          let url = URL(string: rawURL)
-                    else { return nil }
-                    return NativeHLSCandidate(
-                        client: clientResponse.client,
-                        challenge: .init(url: url)
-                    )
-                }
-            let formats = matchingResponses.flatMap { clientResponse in
-                let streamingData = clientResponse.response.streamingData
-                return (streamingData?.formats ?? []).map { (clientResponse.client, $0) }
-                    + (streamingData?.adaptiveFormats ?? []).map { (clientResponse.client, $0) }
-            }
-            let formatCandidates: [FormatCandidate] = formats.compactMap { client, format in
-                guard Self.playbackItags.contains(format.itag),
-                      format.drmFamilies?.isEmpty != false,
-                      let challenge = Self.urlChallenge(for: format)
-                else { return nil }
-                return FormatCandidate(
-                    client: client,
-                    format: format,
-                    challenge: challenge
-                )
-            }
-
-            let challenges = nativeHLSCandidates.map(\.challenge)
-                + formatCandidates.map(\.challenge)
-            let resolvedURLs: [URL]
-            do {
-                resolvedURLs = try await urlSigner.resolve(
-                    challenges, playerJavaScriptURL: bootstrap.playerJavaScriptURL
-                )
-            } catch is CancellationError {
-                throw StreamExtractionError.cancelled
-            } catch {
-                Self.logger.error("Player URL signing failed: \(String(describing: error), privacy: .public)")
-                throw StreamExtractionError.urlSigning(String(describing: error))
-            }
-
-            let nativeHLS = zip(
-                nativeHLSCandidates,
-                resolvedURLs.prefix(nativeHLSCandidates.count)
-            )
-            .map { candidate, url in
-                YouTubeStreamExtraction.NativeHLS(
-                    url: url,
-                    clientKind: candidate.client.kind,
-                    requestHeaders: ["User-Agent": candidate.client.userAgent]
-                )
-            }
-            .first
-            let resolvedFormatURLs = resolvedURLs.dropFirst(nativeHLSCandidates.count)
+            let streamingData = response.streamingData
+            Self.logger.info("Player status=\(response.playabilityStatus?.status ?? "none", privacy: .public) formats=\((streamingData?.formats ?? []).count, privacy: .public) adaptive=\((streamingData?.adaptiveFormats ?? []).count, privacy: .public)")
+            let formats = (streamingData?.formats ?? []) + (streamingData?.adaptiveFormats ?? [])
 
             // YouTube reuses audio itags for every language, including
             // auto-dubs and DRC variants. Keying by itag alone silently kept
             // whichever language appeared first in the response.
             var streamsByIdentity: [StreamIdentity: YouTubeStream] = [:]
-            for (candidate, resolvedURL) in zip(formatCandidates, resolvedFormatURLs) {
-                guard let stream = Self.makeStream(
-                    from: candidate.format,
-                    resolvedURL: resolvedURL,
-                    client: candidate.client
-                ) else { continue }
-                guard candidate.client.allowsAdaptiveDirectURLs
-                        || (stream.includesAudio && stream.includesVideo)
+            for format in formats where Self.playbackItags.contains(format.itag) {
+                guard let rawURL = format.url, let url = URL(string: rawURL),
+                      let stream = Self.makeStream(from: format, url: url)
                 else { continue }
                 let identity = StreamIdentity(
-                    clientKind: stream.clientKind,
                     itag: stream.itag,
                     audioTrackID: stream.audioTrack?.id,
                     isDRC: stream.isDRC
                 )
                 streamsByIdentity[identity] = streamsByIdentity[identity] ?? stream
             }
-            let streams = Array(streamsByIdentity.values)
-            if nativeHLS != nil || !streams.isEmpty {
+            if !streamsByIdentity.isEmpty {
                 return YouTubeStreamExtraction(
-                    streams: streams,
-                    nativeHLS: nativeHLS,
+                    streams: Array(streamsByIdentity.values),
                     details: response.videoDetails
                 )
             }
-
-            if formats.contains(where: { $0.1.url == nil && $0.1.signatureCipher != nil }) {
-                throw StreamExtractionError.cipheredFormatsOnly
-            }
-            if let reason = matchingResponses
-                .compactMap({ $0.response.playabilityStatus?.reason })
-                .first {
+            if let reason = response.playabilityStatus?.reason {
                 throw StreamExtractionError.unavailable(reason)
             }
             throw StreamExtractionError.noStreams
@@ -340,50 +162,37 @@ actor YouTubeStreamExtractor {
 
     private static func fetch(
         videoID: String,
-        client: Client,
         bootstrap: WatchBootstrap,
-        authentication: PlayerAuthentication,
         session: URLSession
     ) async throws -> PlayerResponse {
         let url = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!
-        let embedded = client.kind == .authenticatedEmbedded
-            ? try await fetchEmbeddedConfiguration(videoID: videoID, authentication: authentication, session: session)
-            : nil
-        let clientVersion = embedded?.clientVersion ?? client.version
-        let visitorData = embedded?.visitorData ?? bootstrap.visitorData
         let context = PlayerRequest.ClientContext(
-            clientName: client.name,
-            clientVersion: clientVersion,
-            deviceMake: client.deviceMake,
-            deviceModel: client.deviceModel,
-            osName: client.osName,
-            osVersion: client.osVersion,
-            userAgent: client.userAgent,
-            visitorData: visitorData,
-            platform: embedded == nil ? nil : "DESKTOP"
+            clientName: InnerTubeClients.VisionOS.name,
+            clientVersion: InnerTubeClients.VisionOS.version,
+            deviceMake: InnerTubeClients.VisionOS.deviceMake,
+            deviceModel: InnerTubeClients.VisionOS.deviceModel,
+            osName: InnerTubeClients.VisionOS.osName,
+            osVersion: InnerTubeClients.VisionOS.osVersion,
+            userAgent: InnerTubeClients.VisionOS.userAgent,
+            visitorData: bootstrap.visitorData
         )
         let payload = PlayerRequest(
-            context: .init(client: context, thirdParty: embedded?.thirdParty),
+            context: .init(client: context),
             videoId: videoID,
             playbackContext: .init(contentPlaybackContext: .init(
-                signatureTimestamp: bootstrap.signatureTimestamp,
-                encryptedHostFlags: embedded?.encryptedHostFlags
+                signatureTimestamp: bootstrap.signatureTimestamp
             ))
         )
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(client.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+        request.setValue(InnerTubeClients.VisionOS.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(InnerTubeClients.VisionOS.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(InnerTubeClients.VisionOS.version, forHTTPHeaderField: "X-YouTube-Client-Version")
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
-        if case .cookie(let cookieAuthentication) = authentication {
-            request.setValue(cookieAuthentication.authorization, forHTTPHeaderField: "Authorization")
-            request.setValue(cookieAuthentication.cookies, forHTTPHeaderField: "Cookie")
-        }
-        request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        request.setValue(bootstrap.visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
         request.httpBody = try JSONEncoder().encode(payload)
 
         let (data, response) = try await session.data(for: request)
@@ -392,50 +201,20 @@ actor YouTubeStreamExtractor {
         else {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
             let body = String(data: data.prefix(300), encoding: .utf8) ?? ""
-            logger.error("Player client=\(client.name, privacy: .public) v=\(client.version, privacy: .public) HTTP \(statusCode, privacy: .public): \(body, privacy: .public)")
+            logger.error("Player HTTP \(statusCode, privacy: .public): \(body, privacy: .public)")
             throw StreamExtractionError.invalidResponse
         }
         return try JSONDecoder().decode(PlayerResponse.self, from: data)
     }
 
-    private static func fetchEmbeddedConfiguration(
-        videoID: String,
-        authentication: PlayerAuthentication,
-        session: URLSession
-    ) async throws -> YouTubeEmbeddedPlayerConfiguration {
-        guard case .cookie(let authentication) = authentication else {
-            throw StreamExtractionError.invalidResponse
-        }
-        var components = URLComponents(string: "https://www.youtube.com/embed/")!
-        components.path += videoID
-        components.queryItems = [URLQueryItem(name: "html5", value: "1")]
-        guard let url = components.url else { throw StreamExtractionError.invalidResponse }
-        var request = URLRequest(url: url)
-        request.httpShouldHandleCookies = false
-        request.setValue(authenticatedClient.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(YouTubeEmbeddedPlayerConfiguration.embedURL, forHTTPHeaderField: "Referer")
-        request.setValue(authentication.cookies, forHTTPHeaderField: "Cookie")
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
-              let html = String(data: data, encoding: .utf8) else {
-            throw StreamExtractionError.invalidResponse
-        }
-        return try YouTubeEmbeddedPlayerConfiguration.parse(html)
-    }
-
-    /// The watch page is most of a resolve's latency, and its visitor data,
-    /// STS, and player JS are session-wide rather than per-video. Keyed by
-    /// sign-in rather than the cookie string, which rotates during renewal.
-    private func watchBootstrap(
-        videoID: String,
-        cookies: String?
-    ) async throws -> WatchBootstrap {
-        if let cachedBootstrap, cachedBootstrap.isSignedIn == (cookies != nil),
-           Date().timeIntervalSince(cachedBootstrap.fetchedAt) < 30 * 60 {
+    /// The watch page is most of a resolve's latency, and its visitor data
+    /// and STS are session-wide rather than per-video.
+    private func watchBootstrap(videoID: String) async throws -> WatchBootstrap {
+        if let cachedBootstrap, Date().timeIntervalSince(cachedBootstrap.fetchedAt) < 30 * 60 {
             return cachedBootstrap.bootstrap
         }
-        let bootstrap = try await Self.fetchWatchBootstrap(videoID: videoID, session: session, cookies: cookies)
-        cachedBootstrap = (cookies != nil, bootstrap, Date())
+        let bootstrap = try await Self.fetchWatchBootstrap(videoID: videoID, session: session)
+        cachedBootstrap = (bootstrap, Date())
         return bootstrap
     }
 
@@ -445,8 +224,7 @@ actor YouTubeStreamExtractor {
 
     private static func fetchWatchBootstrap(
         videoID: String,
-        session: URLSession,
-        cookies: String?
+        session: URLSession
     ) async throws -> WatchBootstrap {
         var components = URLComponents(string: "https://www.youtube.com/watch")!
         components.queryItems = [
@@ -460,7 +238,6 @@ actor YouTubeStreamExtractor {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         request.setValue(bootstrapUserAgent, forHTTPHeaderField: "User-Agent")
-        if let cookies { request.setValue(cookies, forHTTPHeaderField: "Cookie") }
         let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,
               (200..<300).contains(httpResponse.statusCode),
@@ -473,11 +250,7 @@ actor YouTubeStreamExtractor {
                 in: html,
                 pattern: #"\"STS\":([0-9]+)"#
               ),
-              let signatureTimestamp = Int(timestampText),
-              let rawPlayerJavaScriptPath = firstCapture(
-                in: html,
-                pattern: #"\"(?:jsUrl|PLAYER_JS_URL)\":\"([^\"]+)\""#
-              )
+              let signatureTimestamp = Int(timestampText)
         else {
             throw StreamExtractionError.invalidResponse
         }
@@ -485,27 +258,9 @@ actor YouTubeStreamExtractor {
         let escapedVisitorData = rawVisitorData
             .replacing("\\u003d", with: "=")
             .replacing("\\u0026", with: "&")
-        let actualPlayerJavaScriptPath = rawPlayerJavaScriptPath
-            .replacing("\\/", with: "/")
-            .replacing("\\u0026", with: "&")
-        guard let actualPlayerJavaScriptURL = URL(
-            string: actualPlayerJavaScriptPath,
-            relativeTo: URL(string: "https://www.youtube.com")
-        )?.absoluteURL,
-              let playerID = firstCapture(
-                in: actualPlayerJavaScriptURL.path,
-                pattern: #"/s/player/([^/]+)/"#
-              ),
-              let playerJavaScriptURL = URL(
-                string: "https://www.youtube.com/s/player/\(playerID)/player_ias.vflset/en_US/base.js"
-              )
-        else {
-            throw StreamExtractionError.invalidResponse
-        }
         return WatchBootstrap(
             visitorData: escapedVisitorData.removingPercentEncoding ?? escapedVisitorData,
-            signatureTimestamp: signatureTimestamp,
-            playerJavaScriptURL: playerJavaScriptURL
+            signatureTimestamp: signatureTimestamp
         )
     }
 
@@ -523,8 +278,7 @@ actor YouTubeStreamExtractor {
 
     private static func makeStream(
         from format: PlayerResponse.StreamingData.Format,
-        resolvedURL: URL,
-        client: Client
+        url: URL
     ) -> YouTubeStream? {
         guard format.drmFamilies?.isEmpty != false else { return nil }
 
@@ -546,15 +300,14 @@ actor YouTubeStreamExtractor {
         let includesAudio = isAudio || codecs.contains { $0.hasPrefix("mp4a.") }
         let includesVideo = !isAudio
         return YouTubeStream(
-            url: resolvedURL,
-            clientKind: client.kind,
+            url: url,
             itag: format.itag,
             codecs: codecs,
             bitrate: format.bitrate ?? 0,
             height: format.height,
             includesAudio: includesAudio,
             includesVideo: includesVideo,
-            requestHeaders: ["User-Agent": client.userAgent],
+            requestHeaders: ["User-Agent": InnerTubeClients.VisionOS.userAgent],
             audioTrack: format.audioTrack.map {
                 YouTubeAudioTrackMetadata(
                     id: $0.id,
@@ -566,27 +319,6 @@ actor YouTubeStreamExtractor {
             // Index ends past the 1 MiB prefix (or absurd values) use the prefix path.
             metadataByteCount: format.indexRange?.end.flatMap { Int($0) }
                 .flatMap { (0..<1_048_576).contains($0) ? $0 + 1 : nil }
-        )
-    }
-
-    private static func urlChallenge(
-        for format: PlayerResponse.StreamingData.Format
-    ) -> YouTubePlayerURLSigner.Challenge? {
-        if let rawURL = format.url, let url = URL(string: rawURL) {
-            return .init(url: url)
-        }
-        guard let signatureCipher = format.signatureCipher,
-              let cipherComponents = URLComponents(
-                string: "https://www.youtube.com/?\(signatureCipher)"
-              ),
-              let queryItems = cipherComponents.queryItems,
-              let rawURL = queryItems.first(where: { $0.name == "url" })?.value,
-              let url = URL(string: rawURL)
-        else { return nil }
-        return .init(
-            url: url,
-            signature: queryItems.first(where: { $0.name == "s" })?.value,
-            signatureParameter: queryItems.first(where: { $0.name == "sp" })?.value
         )
     }
 

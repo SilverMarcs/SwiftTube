@@ -10,25 +10,19 @@ nonisolated enum PlaybackSourceSelector {
     private static let adaptiveAudioItags: Set<Int> = [139, 140]
     private static let progressiveItags: Set<Int> = [18, 22]
 
-    static func adaptivePairs(from streams: [YouTubeStream]) -> [AdaptivePair] {
-        let clients = Set(streams.map(\.clientKind)).sorted {
-            clientPriority($0) < clientPriority($1)
-        }
-        return clients.compactMap { clientKind in
-            let clientStreams = streams.filter { $0.clientKind == clientKind }
-            guard let video = clientStreams
-                .filter({ adaptiveVideoItags.contains($0.itag) })
-                .filter(\.isNativelyPlayable)
-                .filter({ $0.includesVideo && !$0.includesAudio })
-                .max(by: videoQualityAscending),
-                  let audio = clientStreams
-                .filter({ adaptiveAudioItags.contains($0.itag) })
-                .filter(\.isNativelyPlayable)
-                .filter({ $0.includesAudio && !$0.includesVideo })
-                .max(by: audioPreferenceAscending)
-            else { return nil }
-            return AdaptivePair(video: video, audio: audio)
-        }
+    static func adaptivePair(from streams: [YouTubeStream]) -> AdaptivePair? {
+        guard let video = streams
+            .filter({ adaptiveVideoItags.contains($0.itag) })
+            .filter(\.isNativelyPlayable)
+            .filter({ $0.includesVideo && !$0.includesAudio })
+            .max(by: videoQualityAscending),
+              let audio = streams
+            .filter({ adaptiveAudioItags.contains($0.itag) })
+            .filter(\.isNativelyPlayable)
+            .filter({ $0.includesAudio && !$0.includesVideo })
+            .max(by: audioPreferenceAscending)
+        else { return nil }
+        return AdaptivePair(video: video, audio: audio)
     }
 
     static func progressive(from streams: [YouTubeStream]) -> YouTubeStream? {
@@ -37,17 +31,6 @@ nonisolated enum PlaybackSourceSelector {
             .filter(\.isNativelyPlayable)
             .filter({ $0.includesVideo && $0.includesAudio })
             .max(by: videoQualityAscending)
-    }
-
-    static func preferredAudioTrack(
-        from streams: [YouTubeStream]
-    ) -> YouTubeAudioTrackMetadata? {
-        streams
-            .filter { $0.includesAudio && !$0.includesVideo && !$0.isDRC }
-            .compactMap(\.audioTrack)
-            .max {
-                audioTrackPreference(for: $0) < audioTrackPreference(for: $1)
-            }
     }
 
     private static func videoQualityAscending(_ lhs: YouTubeStream, _ rhs: YouTubeStream) -> Bool {
@@ -81,14 +64,5 @@ nonisolated enum PlaybackSourceSelector {
         if track.primaryLanguageCode == "en" { return 3 }
         if !track.isAutoDubbed { return 1 }
         return 0
-    }
-
-    private static func clientPriority(_ clientKind: YouTubeStream.ClientKind) -> Int {
-        switch clientKind {
-        case .visionOS:
-            0
-        case .authenticatedEmbedded:
-            1
-        }
     }
 }

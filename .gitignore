@@ -28,6 +28,3 @@ YouTubePlayerKit
 Screenshots
 .claude/worktrees/
 
-# Wrangler local state
-.wrangler/
-Tools/solver/site/*.js
