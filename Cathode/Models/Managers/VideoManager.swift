@@ -62,6 +62,10 @@ final class VideoManager {
     @ObservationIgnored
     private var upNextTask: Task<Void, Never>?
 
+    /// The current video was restored at launch and its stream isn't loaded yet.
+    @ObservationIgnored
+    private var currentVideoIsStaged = false
+
     @ObservationIgnored
     private var timeObserverToken: Any?
 
@@ -357,8 +361,27 @@ final class VideoManager {
     func setVideo(_ video: Video, autoPlay: Bool = true) {
         isExpanded = autoPlay
         persistCurrentTime()
-        guard video.id != currentVideo?.id else { return }
+        guard video.id != currentVideo?.id || currentVideoIsStaged else { return }
+        beginPlayback(of: video, autoPlay: autoPlay)
+    }
 
+    /// Shows the last watched video at launch without loading it. Resolving
+    /// and prebuffering a paused video cost ~20 requests and several MB per
+    /// launch; the first play or player presentation loads it instead.
+    func stageVideo(_ video: Video) {
+        guard currentVideo == nil else { return }
+        currentVideo = video
+        currentVideoIsStaged = true
+    }
+
+    /// Loads a staged video, for a player window opened without a Play action.
+    func loadStagedVideo() {
+        guard currentVideoIsStaged, let video = currentVideo else { return }
+        beginPlayback(of: video, autoPlay: false)
+    }
+
+    private func beginPlayback(of video: Video, autoPlay: Bool) {
+        currentVideoIsStaged = false
         loadWasInterruptedByBackground = false
         manifestBackedItemNeedsRecovery = false
         watchtimeNeedsRestartAfterBackground = false
@@ -545,7 +568,7 @@ final class VideoManager {
         resumeWatchdogTask = nil
         manifestServerRecoveryToken = nil
         persistCurrentTime()
-        watchtimeNeedsRestartAfterBackground = currentVideo != nil
+        watchtimeNeedsRestartAfterBackground = currentVideo != nil && !currentVideoIsStaged
         guard playbackSession?.phase.isLoading == true else { return }
         loadWasInterruptedByBackground = true
         loadingTask?.cancel()
@@ -914,6 +937,10 @@ final class VideoManager {
     }
 
     func togglePlayPause() {
+        if currentVideoIsStaged, let video = currentVideo {
+            beginPlayback(of: video, autoPlay: true)
+            return
+        }
         guard let player,
               var session = playbackSession
         else { return }

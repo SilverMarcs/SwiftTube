@@ -59,6 +59,7 @@ struct AVPlayerViewMac: View {
             }
         }
         .onAppear {
+            videoManager.loadStagedVideo()
             if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "media-player" }) {
                 window.aspectRatio = NSSize(width: 16, height: 9)
                 window.setContentSize(NSSize(width: 1024, height: 576))
