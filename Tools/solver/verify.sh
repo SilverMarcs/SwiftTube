@@ -11,11 +11,19 @@ trap 'rm -rf "$WORK"' EXIT
 
 git clone --quiet https://github.com/yt-dlp/ejs.git "$WORK/ejs"
 git -C "$WORK/ejs" checkout --quiet "$REF"
+# Since ejs 5af8de3 the sig vectors are hex-encoded; the helper takes raw strings.
+HEX_SIG=false
+grep -q fromHex "$WORK/ejs/src/yt/solver/solvers.test.ts" && HEX_SIG=true
 cat > "$WORK/dump.ts" <<EOF
 import { tests } from "$WORK/ejs/src/yt/solver/test/tests.ts";
+const raw = (v: string) => $HEX_SIG ? v.match(/../g)!.map((b) => String.fromCharCode(parseInt(b, 16))).join("") : v;
 console.log(JSON.stringify(tests
   .filter((test) => !test.variants || test.variants.includes("main"))
-  .map((test) => ({ player: test.player, n: test.n ?? [], sig: test.sig ?? [] }))));
+  .map((test) => ({
+    player: test.player,
+    n: test.n ?? [],
+    sig: (test.sig ?? []).map((step) => ({ input: raw(step.input), expected: raw(step.expected) })),
+  }))));
 EOF
 bun "$WORK/dump.ts" > "$WORK/tests.json"
 

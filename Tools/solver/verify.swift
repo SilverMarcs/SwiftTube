@@ -15,7 +15,7 @@ func player(_ id: String) throws -> String {
 func check(helper: String, player id: String, n: [String], sig: [String],
            passes: (YouTubeSignatureSolver.SolveResponse) -> Bool) -> Bool {
     do {
-        let solver = try YouTubeSignatureSolver(playerJavaScript: try player(id), helperScript: helper)
+        let solver = try YouTubeSignatureSolver(player: .raw(try player(id)), helperScript: helper)
         let request = YouTubeSignatureSolver.SolveRequest(nInputs: n, signatureInputs: sig)
         return try passes(solver.solve(request)) && passes(solver.solve(request))
     } catch {
