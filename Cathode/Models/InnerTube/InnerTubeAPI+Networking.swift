@@ -113,7 +113,15 @@ extension InnerTubeAPI {
 
     /// Sends `request` and returns the root JSON object; throws on a non-2xx status.
     private func sendJSON(_ request: URLRequest) async throws -> [String: Any] {
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .networkConnectionLost {
+            // URLSession doesn't retry a POST whose pooled connection the server
+            // had already closed after sitting idle; one fresh attempt does.
+            (data, response) = try await session.data(for: request)
+        }
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(statusCode) else {
             throw ITAPIError.httpError(statusCode)

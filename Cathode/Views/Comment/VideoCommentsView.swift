@@ -8,10 +8,20 @@ struct VideoCommentsView: View {
     @State private var commentsVideoID: String?
     @State private var nextPageToken: String?
     @State private var isLoadingMore = false
+    @State private var loadError: String?
 
     var body: some View {
         Section("Comments") {
-            if hasLoaded {
+            if let loadError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Couldn't load comments")
+                        .font(.headline)
+                    Text(loadError)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Try Again") { Task { await loadComments() } }
+                }
+            } else if hasLoaded {
                 ForEach(comments) { comment in
                     CommentRowView(comment: comment)
                         .onAppear {
@@ -31,23 +41,28 @@ struct VideoCommentsView: View {
                 commentsVideoID = video.id
             }
             guard comments.isEmpty else { return }
+            await loadComments()
+        }
+    }
 
-            hasLoaded = false
-            nextPageToken = nil
-            do {
-                let page = try await InnerTubeAPI.shared.fetchComments(videoId: video.id)
-                guard !Task.isCancelled else { return }
-                comments = page.comments
-                nextPageToken = page.nextPageToken
-                hasLoaded = true
-            } catch is CancellationError {
-                // View was removed before fetch finished — leave state alone.
-            } catch let urlError as URLError where urlError.code == .cancelled {
-                // URLSession cancellation from SwiftUI tearing down the task.
-            } catch {
-                print("Error in VideoCommentsView: \(error.localizedDescription)")
-                hasLoaded = true
-            }
+    private func loadComments() async {
+        hasLoaded = false
+        loadError = nil
+        nextPageToken = nil
+        do {
+            let page = try await InnerTubeAPI.shared.fetchComments(videoId: video.id)
+            guard !Task.isCancelled else { return }
+            comments = page.comments
+            nextPageToken = page.nextPageToken
+            hasLoaded = true
+        } catch is CancellationError {
+            // View was removed before fetch finished — leave state alone.
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            // URLSession cancellation from SwiftUI tearing down the task.
+        } catch {
+            print("Error in VideoCommentsView: \(error.localizedDescription)")
+            loadError = error.localizedDescription
+            hasLoaded = true
         }
     }
 
