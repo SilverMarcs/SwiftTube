@@ -39,7 +39,11 @@ struct HistoryFullView: View {
             },
             onRefresh: {
                 await library.refreshHistory()
-            }
+            },
+            loadState: library.historyState,
+            emptyTitle: "No History",
+            emptySystemImage: "clock.arrow.circlepath",
+            emptyDescription: "Videos you watch appear here."
         )
         .platformTopBar("History") {
             RefreshButton { await library.refreshHistory() }

@@ -10,6 +10,7 @@ struct ChannelVideoList: View {
     @State private var channel: Channel?
     @State private var videos: [Video] = []
     @State private var nextPageToken: String?
+    @State private var loadState: ContentLoadState = .loading
     /// Re-entry guard for `loadMore`.
     @State private var isLoadingMore = false
 
@@ -36,7 +37,11 @@ struct ChannelVideoList: View {
             },
             onRefresh: {
                 await loadChannelVideos()
-            }
+            },
+            loadState: loadState,
+            emptyTitle: "No Videos",
+            emptySystemImage: "play.rectangle",
+            emptyDescription: "This channel hasn't posted any videos."
         )
         .platformTopBar(displayTitle, titleDisplayMode: .inline) {
             if !channelId.isEmpty {
@@ -74,7 +79,11 @@ struct ChannelVideoList: View {
     }
 
     private func loadChannelVideos() async {
-        guard !channelId.isEmpty else { return }
+        guard !channelId.isEmpty else {
+            loadState = .failed("This channel link has no channel ID.")
+            return
+        }
+        if case .failed = loadState { loadState = .loading }
         // Reuse a cached UC… id so an @handle doesn't cost a resolve_url round trip.
         var browseId = channelId
         if let id = channel?.id, id.hasPrefix("UC") { browseId = id }
@@ -84,8 +93,10 @@ struct ChannelVideoList: View {
             LibraryStore.shared.remember(ch)
             self.videos = group.videos
             self.nextPageToken = group.nextPageToken
+            loadState = .loaded
         } catch {
             print("ChannelVideoList: \(error.localizedDescription)")
+            loadState = .failed(error.localizedDescription)
         }
     }
 
