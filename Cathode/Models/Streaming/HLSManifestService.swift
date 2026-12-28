@@ -18,7 +18,8 @@ actor HLSManifestService {
         audioURL: URL,
         audioInfo: FMP4Info,
         audioCodec: String,
-        audioRequestHeaders: [String: String]
+        audioRequestHeaders: [String: String],
+        session: URLSession
     ) async throws -> HLSManifestLease {
         try await ensureRunning()
         guard let lease = server.register(
@@ -30,7 +31,8 @@ actor HLSManifestService {
             audioURL: audioURL,
             audioInfo: audioInfo,
             audioCodec: audioCodec,
-            audioRequestHeaders: audioRequestHeaders
+            audioRequestHeaders: audioRequestHeaders,
+            session: session
         ) else {
             throw StreamResolutionError.manifestServer("Unable to create a localhost manifest URL.")
         }
