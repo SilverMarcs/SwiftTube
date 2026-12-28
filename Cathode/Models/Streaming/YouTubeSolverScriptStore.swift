@@ -3,13 +3,21 @@ import Foundation
 
 /// Supplies the yt-dlp/ejs helper that solves YouTube's n/sig challenges.
 ///
-/// YouTube ships player changes that break the solver several times a year.
-/// A newer helper published to the solver host replaces the bundled one
-/// without an App Store release, but only if it carries a valid signature.
+/// The helper is not bundled: it is downloaded from the solver host, kept in
+/// Caches, and replaced when a newer one is published. A download is used
+/// only if it carries a valid signature.
 actor YouTubeSolverScriptStore {
     struct Script: Sendable {
         let version: Int
         let source: String
+    }
+
+    enum StoreError: LocalizedError {
+        case unavailable
+
+        var errorDescription: String? {
+            "The YouTube signature solver could not be downloaded. Check your connection and try again."
+        }
     }
 
     private struct Manifest: Decodable {
@@ -21,7 +29,6 @@ actor YouTubeSolverScriptStore {
 
     static let shared = YouTubeSolverScriptStore()
 
-    static let bundledVersion = 2026112501
     private static let manifestURL = URL(string: "https://cathode-solver.zabirraihan.workers.dev/manifest.json")!
     private static let publicKey = Data(base64Encoded: "T8zk+dQNoh89ymKihFUdfFbPV5YRczQKIHLzOCkkZtA=")!
     private static let refreshInterval: TimeInterval = 6 * 60 * 60
@@ -29,7 +36,6 @@ actor YouTubeSolverScriptStore {
 
     private let session: URLSession
     private let directory: URL
-    private var bundled: Script?
     private var downloaded: Script?
     private var loadedDownloaded = false
     private var refreshTask: Task<Void, Never>?
@@ -40,13 +46,11 @@ actor YouTubeSolverScriptStore {
             .appending(path: "YouTubePlayerSolver", directoryHint: .isDirectory)
     }
 
-    /// Newest first; callers fall back to later entries when one fails.
-    func candidates() throws -> [Script] {
-        let bundled = try bundledScript()
-        guard let downloaded = downloadedScript(), downloaded.version > bundled.version else {
-            return [bundled]
-        }
-        return [downloaded, bundled]
+    /// The newest verified helper, downloading one first if none is cached.
+    func candidates() async throws -> [Script] {
+        if downloadedScript() == nil { await refreshNow() }
+        guard let downloaded = downloadedScript() else { throw StoreError.unavailable }
+        return [downloaded]
     }
 
     func refreshIfStale() {
@@ -73,7 +77,7 @@ actor YouTubeSolverScriptStore {
         do {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
             let manifest = try JSONDecoder().decode(Manifest.self, from: try await fetch(Self.manifestURL))
-            let current = max(try bundledScript().version, downloadedScript()?.version ?? 0)
+            let current = downloadedScript()?.version ?? 0
             guard manifest.version > current else { return }
 
             guard let scriptURL = URL(string: manifest.script, relativeTo: Self.manifestURL) else { return }
@@ -114,16 +118,6 @@ actor YouTubeSolverScriptStore {
             throw URLError(.badServerResponse)
         }
         return data
-    }
-
-    private func bundledScript() throws -> Script {
-        if let bundled { return bundled }
-        guard let url = Bundle.main.url(forResource: "yt_ejs_helper", withExtension: "js") else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        let script = Script(version: Self.bundledVersion, source: try String(contentsOf: url, encoding: .utf8))
-        bundled = script
-        return script
     }
 
     /// Only files that passed verification are ever written to the cache.

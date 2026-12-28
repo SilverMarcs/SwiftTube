@@ -111,9 +111,9 @@ actor YouTubePlayerURLSigner {
         return pathComponents[pathComponents.index(after: nIndex)]
     }
 
-    /// Tries the newest helper first, then the bundled one, then whatever the
-    /// solver host has published since, so a broken player only blocks
-    /// playback until a fixed helper is uploaded.
+    /// Tries the cached helper, then whatever the solver host has published
+    /// since, so a broken player only blocks playback until a fixed helper is
+    /// uploaded.
     private func solve(
         _ request: YouTubeSignatureSolver.SolveRequest,
         playerJavaScriptURL: URL
