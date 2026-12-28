@@ -50,7 +50,7 @@ struct CathodeApp: App {
 
         if videoManager.currentVideo == nil,
            let mostRecentVideo = videoLoader.getMostRecentHistoryVideo() {
-            videoManager.setVideo(mostRecentVideo, autoPlay: false)
+            videoManager.stageVideo(mostRecentVideo)
         }
     }
 
