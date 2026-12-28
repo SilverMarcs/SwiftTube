@@ -1,8 +1,10 @@
 import SwiftUI
 import SwiftMediaViewer
 
+/// Reads the current video from `VideoManager`: AVKit keeps this tab's hosting
+/// controller across video switches, so a captured video would go stale.
 struct PlayerCommentsTab: View {
-    let video: Video
+    @Environment(VideoManager.self) private var videoManager
     @State private var hasLoaded = false
     @State private var topComments: [Comment] = []
     @State private var presentedComment: Comment?
@@ -33,14 +35,20 @@ struct PlayerCommentsTab: View {
         .sheet(item: $presentedComment) { comment in
             CommentDetailSheet(comment: comment)
         }
-        .task {
-            defer { hasLoaded = true }
+        .task(id: videoManager.currentVideo?.id) {
+            topComments = []
+            presentedComment = nil
+            hasLoaded = false
+            guard let videoID = videoManager.currentVideo?.id else { return }
             do {
-                let page = try await InnerTubeAPI.shared.fetchComments(videoId: video.id)
+                let page = try await InnerTubeAPI.shared.fetchComments(videoId: videoID)
+                guard !Task.isCancelled else { return }
                 topComments = Array(page.comments.prefix(25))
             } catch {
+                guard !Task.isCancelled else { return }
                 print("PlayerCommentsTab: \(error.localizedDescription)")
             }
+            hasLoaded = true
         }
     }
 }
