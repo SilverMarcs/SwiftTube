@@ -26,6 +26,8 @@ final class LibraryStore {
     private(set) var subscribedChannels: [Channel] = []
     private(set) var watchLater: [Video] = []
     private(set) var history: [Video] = []
+    private(set) var watchLaterState: ContentLoadState = .loading
+    private(set) var historyState: ContentLoadState = .loading
 
     /// Channel metadata indexed by channelId. Hydrated from `subscribedChannels`
     /// on every refresh, and extended on demand when views resolve a channel
@@ -91,12 +93,15 @@ final class LibraryStore {
             await existing.value
             return
         }
+        if case .failed = watchLaterState { watchLaterState = .loading }
         let task = Task {
             do {
                 let group = try await InnerTubeAPI.shared.fetchPlaylistVideos(playlistId: "WL", continuationToken: nil)
                 self.watchLater = group.videos
                 self.watchLaterNextPageToken = group.nextPageToken
+                self.watchLaterState = .loaded
             } catch {
+                self.watchLaterState = .failed(error.localizedDescription)
             }
         }
         watchLaterRefreshTask = task
@@ -111,13 +116,16 @@ final class LibraryStore {
             await existing.value
             return
         }
+        if case .failed = historyState { historyState = .loading }
         let task = Task {
             do {
                 let group = try await InnerTubeAPI.shared.fetchHistory(continuationToken: nil)
                 self.history = group.videos
                 self.historyNextPageToken = group.nextPageToken
+                self.historyState = .loaded
             } catch {
                 // Retain the last loaded history when the network is unavailable.
+                self.historyState = .failed(error.localizedDescription)
             }
         }
         historyRefreshTask = task

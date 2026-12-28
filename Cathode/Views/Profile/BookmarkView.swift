@@ -49,7 +49,11 @@ struct BookmarkFullView: View {
             },
             onRefresh: {
                 await LibraryStore.shared.refreshWatchLater()
-            }
+            },
+            loadState: library.watchLaterState,
+            emptyTitle: "No Bookmarks",
+            emptySystemImage: "bookmark",
+            emptyDescription: "Videos you save to Watch Later appear here."
         )
         .platformTopBar("Bookmarks") {
             RefreshButton { await LibraryStore.shared.refreshWatchLater() }

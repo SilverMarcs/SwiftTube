@@ -18,6 +18,11 @@ struct VideoGridView: View {
     /// Called by pull-to-refresh and the toolbar refresh button. When `nil`,
     /// neither affordance is shown.
     var onRefresh: (() async -> Void)? = nil
+    /// Decides what an empty grid shows: a spinner, the empty message or an error.
+    var loadState: ContentLoadState = .loading
+    var emptyTitle: String = "No Videos"
+    var emptySystemImage: String = "play.rectangle"
+    var emptyDescription: String? = nil
 
     /// tvOS uses the vertical grid layout with focus-scaled landscape cards; a
     /// portrait Shorts rail doesn't fit that model, so we never extract there and
@@ -132,7 +137,7 @@ struct VideoGridView: View {
                     .focusable(true)
                     #endif
                 } else {
-                    UniversalProgressView()
+                    emptyOrLoadingView
                         #if os(tvOS)
                         .focusable(true)
                         #endif
@@ -142,6 +147,30 @@ struct VideoGridView: View {
         #if os(tvOS)
         .focusSection()
         #endif
+    }
+
+    @ViewBuilder
+    private var emptyOrLoadingView: some View {
+        switch loadState {
+        case .loading:
+            UniversalProgressView()
+        case .loaded:
+            ContentUnavailableView(
+                emptyTitle,
+                systemImage: emptySystemImage,
+                description: emptyDescription.map { Text($0) }
+            )
+        case .failed(let message):
+            ContentUnavailableView {
+                Label("Couldn't Load Videos", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                if let onRefresh {
+                    Button("Try Again") { Task { await onRefresh() } }
+                }
+            }
+        }
     }
 }
 
