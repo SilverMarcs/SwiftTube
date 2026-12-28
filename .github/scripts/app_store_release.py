@@ -297,7 +297,7 @@ def wait_for_builds(asc, run_id):
                     errors.append(f"Build {ref['id']} never reached App Store Connect")
                     b = None
                     break
-                time.sleep(60)
+                time.sleep(POLL_SECONDS)
                 continue
             b = out["data"]
             pre = next((i for i in out.get("included", []) if i["type"] == "preReleaseVersions"), None)
