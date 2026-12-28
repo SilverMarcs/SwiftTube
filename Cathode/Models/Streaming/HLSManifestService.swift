@@ -39,22 +39,6 @@ actor HLSManifestService {
         return lease
     }
 
-    func registerNativeMaster(
-        _ manifest: String,
-        requestHeaders: [String: String]
-    ) async throws -> HLSManifestLease {
-        try await ensureRunning()
-        guard let lease = server.registerNativeMaster(
-            manifest,
-            requestHeaders: requestHeaders
-        ) else {
-            throw StreamResolutionError.manifestServer(
-                "Unable to create a localhost native HLS manifest URL."
-            )
-        }
-        return lease
-    }
-
     /// Restores the listener at the port already embedded throughout an
     /// installed AVPlayer item's HLS graph. Keeping that port stable lets the
     /// existing item continue without a new extraction or item replacement.

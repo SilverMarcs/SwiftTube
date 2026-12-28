@@ -30,13 +30,6 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         let session: URLSession
     }
 
-    private struct NativeResource: Sendable {
-        let url: URL
-        let requestHeaders: [String: String]
-        let basePath: String
-        let session: URLSession
-    }
-
     private enum MediaProxyError: Error {
         case invalidResponse
         case rejected(Int)
@@ -49,9 +42,6 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "hls-proxy")
     private var manifests: [String: String] = [:]
     private var mediaSources: [String: MediaSource] = [:]
-    private var nativeResources: [String: NativeResource] = [:]
-    private var nativeResourcePaths: [String: String] = [:]
-    private var activeNativeRegistrations: Set<String> = []
     private var registrationSessions: [String: URLSession] = [:]
     private var alive = false
     private(set) var boundPort: UInt16 = 0
@@ -120,71 +110,12 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         }
     }
 
-    /// Registers a filtered remote HLS master playlist and rewrites every
-    /// child URI through this server. AVFoundation does not reliably carry an
-    /// asset's HTTP headers from a localhost master to a different host, which
-    /// made otherwise valid YouTube variants and media segments fail with 403.
-    func registerNativeMaster(
-        _ manifest: String,
-        requestHeaders: [String: String]
-    ) -> HLSManifestLease? {
-        let namespace = UUID().uuidString.lowercased()
-        let basePath = "/streams/\(namespace)"
-        let manifestPath = "\(basePath)/master.m3u8"
-        let port = queue.sync { boundPort }
-        guard port != 0 else { return nil }
-        let playbackSession = YouTubeMediaTransport.makePlaybackSession()
-
-        let didRegister = queue.sync {
-            activeNativeRegistrations.insert(basePath)
-            registrationSessions[basePath] = playbackSession
-            guard let rewrittenManifest = rewriteNativePlaylist(
-                manifest,
-                relativeTo: nil,
-                basePath: basePath,
-                port: port,
-                requestHeaders: requestHeaders,
-                session: playbackSession
-            ) else {
-                activeNativeRegistrations.remove(basePath)
-                nativeResources = nativeResources.filter {
-                    !$0.key.hasPrefix(basePath)
-                }
-                nativeResourcePaths = nativeResourcePaths.filter {
-                    !$0.key.hasPrefix("\(basePath)\n")
-                }
-                registrationSessions.removeValue(forKey: basePath)
-                return false
-            }
-            manifests[manifestPath] = rewrittenManifest
-            return true
-        }
-        guard didRegister else {
-            playbackSession.invalidateAndCancel()
-            return nil
-        }
-        guard let url = URL(string: "http://127.0.0.1:\(port)\(manifestPath)") else {
-            removeRegistration(at: basePath)
-            return nil
-        }
-        return HLSManifestLease(url: url) { [weak self] in
-            self?.removeRegistration(at: basePath)
-        }
-    }
-
     private func removeRegistration(at basePath: String) {
         queue.async { [weak self] in
             guard let self else { return }
             let session = self.registrationSessions.removeValue(forKey: basePath)
             self.manifests = self.manifests.filter { !$0.key.hasPrefix(basePath) }
             self.mediaSources = self.mediaSources.filter { !$0.key.hasPrefix(basePath) }
-            self.nativeResources = self.nativeResources.filter {
-                !$0.key.hasPrefix(basePath)
-            }
-            self.nativeResourcePaths = self.nativeResourcePaths.filter {
-                !$0.key.hasPrefix("\(basePath)\n")
-            }
-            self.activeNativeRegistrations.remove(basePath)
             session?.invalidateAndCancel()
         }
     }
@@ -326,18 +257,6 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
                     session: freshSession
                 )
             }
-            let nativePaths = nativeResources.compactMap { path, source in
-                source.basePath == basePath ? path : nil
-            }
-            for path in nativePaths {
-                guard let source = nativeResources[path] else { continue }
-                nativeResources[path] = NativeResource(
-                    url: source.url,
-                    requestHeaders: source.requestHeaders,
-                    basePath: source.basePath,
-                    session: freshSession
-                )
-            }
             previousSession?.invalidateAndCancel()
         }
     }
@@ -367,31 +286,14 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
             guard let self, let data, let request = String(data: data, encoding: .utf8) else {
                 conn.cancel(); return
             }
-            let requestLines = request.components(separatedBy: "\r\n")
-            let firstLine = requestLines.first ?? ""
+            let firstLine = request.components(separatedBy: "\r\n").first ?? ""
             let parts = firstLine.split(separator: " ")
             guard parts.count >= 2 else { conn.cancel(); return }
-            let headers = requestLines.dropFirst().reduce(into: [String: String]()) {
-                result, line in
-                guard let separator = line.firstIndex(of: ":") else { return }
-                let name = line[..<separator].trimmingCharacters(in: .whitespaces)
-                let value = line[line.index(after: separator)...]
-                    .trimmingCharacters(in: .whitespaces)
-                result[name.lowercased()] = value
-            }
-            self.respond(
-                conn,
-                target: String(parts[1]),
-                requestHeaders: headers
-            )
+            self.respond(conn, target: String(parts[1]))
         }
     }
 
-    private func respond(
-        _ conn: NWConnection,
-        target: String,
-        requestHeaders: [String: String]
-    ) {
+    private func respond(_ conn: NWConnection, target: String) {
         let components = URLComponents(string: "http://127.0.0.1\(target)")
         let pathOnly = components?.path ?? target
         if pathOnly == "/health" {
@@ -406,12 +308,6 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         } else if let source = mediaSources[pathOnly],
                   let range = Self.mediaRange(from: components) {
             proxyMedia(conn, source: source, range: range)
-        } else if let source = nativeResources[pathOnly] {
-            proxyNativeResource(
-                conn,
-                source: source,
-                range: requestHeaders["range"]
-            )
         } else {
             sendResponse(conn, status: "404 Not Found", contentType: nil, body: Data())
         }
@@ -507,315 +403,6 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         }
 
         throw lastError
-    }
-
-    private func proxyNativeResource(
-        _ conn: NWConnection,
-        source: NativeResource,
-        range: String?
-    ) {
-        Task { [weak self] in
-            guard let self else {
-                conn.cancel()
-                return
-            }
-
-            do {
-                try await relayNativeResource(conn, source: source, range: range)
-            } catch {
-                print("Native HLS proxy failed after retries: \(error)")
-                sendResponse(
-                    conn,
-                    status: "502 Bad Gateway",
-                    contentType: nil,
-                    body: Data()
-                )
-            }
-        }
-    }
-
-    /// Playlist bodies must be collected so their child URLs can be rewritten,
-    /// but media is forwarded as it arrives. Buffering a complete multi-MB HLS
-    /// segment before responding made startup several seconds slower than direct
-    /// AVPlayer playback.
-    private func relayNativeResource(
-        _ conn: NWConnection,
-        source: NativeResource,
-        range: String?
-    ) async throws {
-        var lastError: Error = MediaProxyError.invalidResponse
-
-        for attempt in 0..<Self.maximumMediaAttempts {
-            var didStartDownstreamResponse = false
-            let session = attempt == 0
-                ? source.session
-                : YouTubeMediaTransport.makePlaybackSession()
-            defer {
-                if attempt > 0 {
-                    session.invalidateAndCancel()
-                }
-            }
-
-            do {
-                var request = URLRequest(url: source.url)
-                request.httpShouldHandleCookies = false
-                request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-                if let range {
-                    request.setValue(range, forHTTPHeaderField: "Range")
-                }
-                for (header, value) in source.requestHeaders {
-                    request.setValue(value, forHTTPHeaderField: header)
-                }
-
-                let (bytes, response) = try await session.bytes(for: request)
-                guard let http = response as? HTTPURLResponse,
-                      (200..<300).contains(http.statusCode),
-                      let finalURL = http.url
-                else {
-                    let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    throw MediaProxyError.rejected(statusCode)
-                }
-
-                var iterator = bytes.makeAsyncIterator()
-                var prefix = Data()
-                while prefix.count < 7, let byte = try await iterator.next() {
-                    prefix.append(byte)
-                }
-                let contentType = http.value(forHTTPHeaderField: "Content-Type")
-                let isPlaylist = prefix.starts(with: Data("#EXTM3U".utf8))
-                    || contentType?.lowercased().contains("mpegurl") == true
-
-                if isPlaylist {
-                    var data = prefix
-                    while let byte = try await iterator.next() {
-                        data.append(byte)
-                    }
-                    guard let playlist = String(data: data, encoding: .utf8),
-                          let rewritten = queue.sync(execute: {
-                              self.rewriteNativePlaylist(
-                                  playlist,
-                                  relativeTo: finalURL,
-                                  basePath: source.basePath,
-                                  port: self.boundPort,
-                                  requestHeaders: source.requestHeaders,
-                                  session: source.session
-                              )
-                          })
-                    else {
-                        throw MediaProxyError.invalidResponse
-                    }
-                    sendResponse(
-                        conn,
-                        status: http.statusCode == 206
-                            ? "206 Partial Content"
-                            : "200 OK",
-                        contentType: "application/vnd.apple.mpegurl",
-                        body: Data(rewritten.utf8)
-                    )
-                    return
-                }
-
-                didStartDownstreamResponse = true
-                try await sendStreamingHeader(
-                    conn,
-                    status: http.statusCode == 206
-                        ? "206 Partial Content"
-                        : "200 OK",
-                    contentType: contentType,
-                    contentLength: http.expectedContentLength,
-                    contentRange: http.value(forHTTPHeaderField: "Content-Range")
-                )
-                var chunk = prefix
-                chunk.reserveCapacity(64 * 1024)
-                while let byte = try await iterator.next() {
-                    chunk.append(byte)
-                    if chunk.count >= 64 * 1024 {
-                        try await sendStreamingChunk(conn, data: chunk, isComplete: false)
-                        chunk.removeAll(keepingCapacity: true)
-                    }
-                }
-                if !chunk.isEmpty {
-                    try await sendStreamingChunk(conn, data: chunk, isComplete: false)
-                }
-                try await sendStreamingChunk(conn, data: nil, isComplete: true)
-                conn.cancel()
-                return
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // Once HTTP headers or media bytes have been sent, a retry
-                // cannot form a valid second response on the same connection.
-                if didStartDownstreamResponse {
-                    conn.cancel()
-                    return
-                }
-                lastError = error
-                if attempt + 1 < Self.maximumMediaAttempts {
-                    try await Task.sleep(for: .milliseconds(150 * (attempt + 1)))
-                }
-            }
-        }
-
-        throw lastError
-    }
-
-    private func sendStreamingHeader(
-        _ conn: NWConnection,
-        status: String,
-        contentType: String?,
-        contentLength: Int64,
-        contentRange: String?
-    ) async throws {
-        var header = "HTTP/1.1 \(status)\r\n"
-        if let contentType {
-            header += "Content-Type: \(contentType)\r\n"
-        }
-        if contentLength >= 0 {
-            header += "Content-Length: \(contentLength)\r\n"
-        }
-        if let contentRange {
-            header += "Content-Range: \(contentRange)\r\n"
-        }
-        header += "Accept-Ranges: bytes\r\n"
-        header += "Access-Control-Allow-Origin: *\r\n"
-        header += "Connection: close\r\n\r\n"
-        try await sendStreamingChunk(
-            conn,
-            data: Data(header.utf8),
-            isComplete: false
-        )
-    }
-
-    private func sendStreamingChunk(
-        _ conn: NWConnection,
-        data: Data?,
-        isComplete: Bool
-    ) async throws {
-        try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<Void, Error>) in
-            conn.send(
-                content: data,
-                contentContext: .defaultMessage,
-                isComplete: isComplete,
-                completion: .contentProcessed { error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume()
-                    }
-                }
-            )
-        }
-    }
-
-    /// Rewrites both standalone playlist URI lines and quoted URI attributes
-    /// such as EXT-X-MAP and EXT-X-KEY through a namespaced localhost route.
-    /// This method is called only while `queue` owns the registration maps.
-    private func rewriteNativePlaylist(
-        _ playlist: String,
-        relativeTo baseURL: URL?,
-        basePath: String,
-        port: UInt16,
-        requestHeaders: [String: String],
-        session: URLSession
-    ) -> String? {
-        guard activeNativeRegistrations.contains(basePath) else { return nil }
-        let lines = playlist.split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
-        var didFindPlaylistHeader = false
-        let rewrittenLines = lines.map { rawLine in
-            let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
-            if line == "#EXTM3U" {
-                didFindPlaylistHeader = true
-            }
-            if line.hasPrefix("#") {
-                return rewriteURIAttributes(
-                    in: line,
-                    relativeTo: baseURL,
-                    basePath: basePath,
-                    port: port,
-                    requestHeaders: requestHeaders,
-                    session: session
-                )
-            }
-            guard !line.isEmpty,
-                  let remoteURL = URL(string: line, relativeTo: baseURL)?.absoluteURL,
-                  let localURL = registerNativeResource(
-                    remoteURL,
-                    basePath: basePath,
-                    port: port,
-                    requestHeaders: requestHeaders,
-                    session: session
-                  )
-            else { return line }
-            return localURL.absoluteString
-        }
-        guard didFindPlaylistHeader else { return nil }
-        return rewrittenLines.joined(separator: "\n")
-    }
-
-    private func rewriteURIAttributes(
-        in line: String,
-        relativeTo baseURL: URL?,
-        basePath: String,
-        port: UInt16,
-        requestHeaders: [String: String],
-        session: URLSession
-    ) -> String {
-        var result = line
-        var searchStart = result.startIndex
-        while let markerRange = result[searchStart...].range(of: "URI=\"") {
-            let valueStart = markerRange.upperBound
-            guard let valueEnd = result[valueStart...].firstIndex(of: "\"") else {
-                break
-            }
-            let rawURL = String(result[valueStart..<valueEnd])
-            guard let remoteURL = URL(string: rawURL, relativeTo: baseURL)?.absoluteURL,
-                  let localURL = registerNativeResource(
-                    remoteURL,
-                    basePath: basePath,
-                    port: port,
-                    requestHeaders: requestHeaders,
-                    session: session
-                  )
-            else {
-                searchStart = result.index(after: valueEnd)
-                continue
-            }
-            result.replaceSubrange(valueStart..<valueEnd, with: localURL.absoluteString)
-            searchStart = result.index(valueStart, offsetBy: localURL.absoluteString.count)
-        }
-        return result
-    }
-
-    private func registerNativeResource(
-        _ remoteURL: URL,
-        basePath: String,
-        port: UInt16,
-        requestHeaders: [String: String],
-        session: URLSession
-    ) -> URL? {
-        if remoteURL.host == "127.0.0.1", remoteURL.port == Int(port) {
-            return remoteURL
-        }
-
-        let lookupKey = "\(basePath)\n\(remoteURL.absoluteString)"
-        let path: String
-        if let existingPath = nativeResourcePaths[lookupKey] {
-            path = existingPath
-        } else {
-            let pathExtension = remoteURL.pathExtension
-            let suffix = pathExtension.isEmpty ? "" : ".\(pathExtension)"
-            path = "\(basePath)/native/\(UUID().uuidString.lowercased())\(suffix)"
-            nativeResourcePaths[lookupKey] = path
-            nativeResources[path] = NativeResource(
-                url: remoteURL,
-                requestHeaders: requestHeaders,
-                basePath: basePath,
-                session: session
-            )
-        }
-        return URL(string: "http://127.0.0.1:\(port)\(path)")
     }
 
     private func sendResponse(

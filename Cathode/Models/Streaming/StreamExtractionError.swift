@@ -6,8 +6,6 @@ nonisolated enum StreamExtractionError: Error, LocalizedError, Sendable {
     case network(String)
     case unavailable(String)
     case noStreams
-    case cipheredFormatsOnly
-    case urlSigning(String)
 
     var errorDescription: String? {
         switch self {
@@ -21,10 +19,6 @@ nonisolated enum StreamExtractionError: Error, LocalizedError, Sendable {
             reason
         case .noStreams:
             "YouTube did not return any media streams."
-        case .cipheredFormatsOnly:
-            "YouTube returned only encrypted stream URLs."
-        case .urlSigning:
-            "YouTube's media URLs could not be authorized."
         }
     }
 }

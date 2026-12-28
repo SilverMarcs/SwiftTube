@@ -17,28 +17,22 @@ final class ShortPlaybackModel {
 
     func resolveIfNeeded(videoID: String) async {
         guard source == nil, !isResolving else { return }
-        await resolve(videoID: videoID, startingWith: .authenticatedEmbedded)
+        await resolve(videoID: videoID)
     }
 
     func retry(videoID: String) async {
         guard !isResolving else { return }
         source = nil
-        await resolve(videoID: videoID, startingWith: .authenticatedEmbedded)
+        await resolve(videoID: videoID)
     }
 
     func playerFailed(_ message: String, source failedSource: PlaybackSource, videoID: String) async {
-        guard source?.url == failedSource.url,
-              source?.strategy == failedSource.strategy,
-              !isResolving else { return }
+        guard source?.url == failedSource.url, !isResolving else { return }
         source = nil
-        guard let next = failedSource.strategy?.next else {
-            error = message
-            return
-        }
-        await resolve(videoID: videoID, startingWith: next)
+        error = message
     }
 
-    private func resolve(videoID: String, startingWith strategy: PlaybackStrategy) async {
+    private func resolve(videoID: String) async {
         let id = UUID()
         loadID = id
         isResolving = true
@@ -46,7 +40,7 @@ final class ShortPlaybackModel {
         defer { if loadID == id { isResolving = false } }
 
         do {
-            let result = try await resolver.resolvePlaybackSource(videoID: videoID, startingWith: strategy)
+            let result = try await resolver.resolvePlaybackSource(videoID: videoID)
             guard !Task.isCancelled, loadID == id else { return }
             source = result
         } catch {

@@ -28,7 +28,6 @@ struct PlaybackSession {
 
     let id = UUID()
     let videoID: String
-    private(set) var strategy: PlaybackStrategy = .authenticatedEmbedded
     private(set) var loadID = UUID()
     var phase: Phase
     var intent: Intent
@@ -67,22 +66,6 @@ struct PlaybackSession {
 
     func matches(_ token: PlaybackLoadToken) -> Bool {
         currentToken == token
-    }
-
-    /// Extraction, installation, and playback failures share this same budget.
-    mutating func advanceToNextStrategy() -> Bool {
-        guard let next = strategy.next else { return false }
-        strategy = next
-        return true
-    }
-
-    /// The resolver may skip a strategy it knows will fail.
-    mutating func adopt(_ strategy: PlaybackStrategy) {
-        self.strategy = strategy
-    }
-
-    mutating func resetStrategy() {
-        strategy = .authenticatedEmbedded
     }
 
     private mutating func publishReadyIfPossible() {

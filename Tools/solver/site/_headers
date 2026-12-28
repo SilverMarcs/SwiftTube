@@ -1,5 +1,0 @@
-/manifest.json
-  Cache-Control: public, max-age=300
-
-/*.js
-  Cache-Control: public, max-age=31536000, immutable
