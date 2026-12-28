@@ -130,14 +130,16 @@ nonisolated enum FMP4Parser {
                     for (header, value) in requestHeaders {
                         request.setValue(value, forHTTPHeaderField: header)
                     }
-                    let (data, response) = try await session.data(for: request)
-                    guard let http = response as? HTTPURLResponse,
-                          http.statusCode == 206,
-                          !data.isEmpty
-                    else {
-                        throw FMP4ParseError.rangeNotSupported(
-                            statusCode: (response as? HTTPURLResponse)?.statusCode
-                        )
+                    // A fresh URL can 403 once while the edge warms; a capped
+                    // URL keeps failing, so one retry tells them apart.
+                    for attempt in 0..<2 {
+                        if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
+                        let (data, response) = try await session.data(for: request)
+                        let statusCode = (response as? HTTPURLResponse)?.statusCode
+                        if statusCode == 206, !data.isEmpty { return }
+                        if statusCode != 403 || attempt == 1 {
+                            throw FMP4ParseError.rangeNotSupported(statusCode: statusCode)
+                        }
                     }
                 }
             }
