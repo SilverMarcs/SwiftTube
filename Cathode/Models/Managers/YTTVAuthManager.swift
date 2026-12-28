@@ -53,9 +53,6 @@ public final class YTTVAuthManager {
     var scope = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
     private var tokenRefreshTask: Task<Void, Never>?
 
-    private var currentDeviceCode: String?
-    private var currentInterval: TimeInterval = 5
-    private var currentCreds: YouTubeClientCredentials?
     private var isSigningIn: Bool = false
 
     public let tokenManager: TokenManager
@@ -109,9 +106,6 @@ public final class YTTVAuthManager {
             )
 
             let interval = max(TimeInterval(deviceResponse.interval), 5)
-            currentDeviceCode = deviceResponse.deviceCode
-            currentInterval   = interval
-            currentCreds      = creds
             pollTask = Task { [weak self] in
                 await self?.pollForToken(deviceCode: deviceResponse.deviceCode,
                                          interval: interval,
@@ -126,32 +120,6 @@ public final class YTTVAuthManager {
         pollTask?.cancel()
         pollTask = nil
         pendingActivation = nil
-        currentDeviceCode = nil
-        currentCreds      = nil
-    }
-
-    /// Call when the app returns to the foreground while a sign-in is in progress.
-    public func handleForeground() {
-        guard !isSignedIn, accessToken == nil else { return }
-        guard let pending = pendingActivation, pending.expiresAt > Date() else { return }
-        guard let deviceCode = currentDeviceCode, let creds = currentCreds else { return }
-        pollTask?.cancel()
-        let interval = currentInterval
-        pollTask = Task { [weak self] in
-            await self?.pollForToken(deviceCode: deviceCode,
-                                     interval: interval,
-                                     creds: creds,
-                                     pollImmediately: true)
-        }
-    }
-
-    /// Refreshes the access token now if it has expired or expires within 5 minutes.
-    public func refreshIfNeeded() async {
-        guard isSignedIn, let expiry = tokenExpiry else { return }
-        guard expiry.timeIntervalSinceNow < 5 * 60 else { return }
-        guard let refresh = refreshToken else { return }
-        let creds = await credentialsFetcher.credentials()
-        try? await refreshAccessToken(refreshToken: refresh, creds: creds)
     }
 
     public func signOut() {
@@ -206,10 +174,8 @@ public final class YTTVAuthManager {
 
 public enum ITAuthError: LocalizedError {
     case cancelled
-    case missingCode
     case tokenExchangeFailed
     case notSignedIn
-    case configurationError
     case deviceCodeRequestFailed
     case authorizationPending
     case slowDown
@@ -218,10 +184,8 @@ public enum ITAuthError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cancelled:              return "Sign-in was cancelled"
-        case .missingCode:            return "OAuth code was missing from callback"
         case .tokenExchangeFailed:    return "Failed to exchange code for tokens"
         case .notSignedIn:            return "You are not signed in"
-        case .configurationError:     return "OAuth credentials could not be obtained"
         case .deviceCodeRequestFailed:return "Could not start sign-in. Check your internet connection."
         case .authorizationPending:   return "Waiting for authorisation…"
         case .slowDown:               return "Too many requests — slowing down"
@@ -275,16 +239,10 @@ extension YTTVAuthManager {
     func pollForToken(
         deviceCode: String,
         interval: TimeInterval,
-        creds: YouTubeClientCredentials,
-        pollImmediately: Bool = false
+        creds: YouTubeClientCredentials
     ) async {
-        var skipInitialSleep = pollImmediately
         while !Task.isCancelled {
-            if skipInitialSleep {
-                skipInitialSleep = false
-            } else {
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            }
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
             guard !Task.isCancelled else { return }
 
             do {
@@ -345,14 +303,10 @@ extension YTTVAuthManager {
         if let exp = json["expires_in"] as? TimeInterval {
             tokenExpiry = Date().addingTimeInterval(exp - 60)
         }
-        let wasSignedIn = isSignedIn
         isSignedIn = accessToken != nil
         saveToKeychain()
         pushTokenToAPI()
         scheduleProactiveRefresh()
-        if !wasSignedIn && isSignedIn {
-            NotificationCenter.default.post(name: LibraryStore.signInChangedNotification, object: nil)
-        }
     }
 
     func refreshAccessToken(refreshToken: String, creds: YouTubeClientCredentials) async throws {

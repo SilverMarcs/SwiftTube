@@ -23,9 +23,6 @@ import SwiftUI
 final class LibraryStore {
     static let shared = LibraryStore()
 
-    /// Posted by YTTVAuthManager when sign-in completes.
-    static let signInChangedNotification = Notification.Name("LibraryStore.signInChanged")
-
     private(set) var subscribedChannels: [Channel] = []
     private(set) var watchLater: [Video] = []
     private(set) var history: [Video] = []
