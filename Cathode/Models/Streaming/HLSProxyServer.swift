@@ -68,7 +68,8 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         audioURL: URL,
         audioInfo: FMP4Info,
         audioCodec: String,
-        audioRequestHeaders: [String: String]
+        audioRequestHeaders: [String: String],
+        session playbackSession: URLSession
     ) -> HLSManifestLease? {
         let namespace = UUID().uuidString.lowercased()
         let basePath = "/streams/\(namespace)"
@@ -78,7 +79,6 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         let localBaseURL = "http://127.0.0.1:\(port)\(basePath)"
         let videoPath = "\(basePath)/video.mp4"
         let audioPath = "\(basePath)/audio.m4a"
-        let playbackSession = YouTubeMediaTransport.makePlaybackSession()
         let videoPlaylist = Self.makePlaylist(
             streamURL: "\(localBaseURL)/video.mp4",
             info: videoInfo

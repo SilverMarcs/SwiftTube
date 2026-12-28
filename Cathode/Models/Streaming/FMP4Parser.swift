@@ -42,14 +42,16 @@ nonisolated enum FMP4Parser {
         url: URL,
         requestHeaders: [String: String] = [:],
         metadataBytes: Int? = nil,
-        prefixBytes: Int = 1_048_576
+        prefixBytes: Int = 1_048_576,
+        session: URLSession
     ) async throws -> FMP4Info {
         if let metadataBytes, metadataBytes > 0 {
             do {
                 return try await parsePrefix(
                     url: url,
                     requestHeaders: requestHeaders,
-                    byteCount: metadataBytes
+                    byteCount: metadataBytes,
+                    session: session
                 )
             } catch FMP4ParseError.truncated, FMP4ParseError.missingSidx {
                 // Fall back to the fixed prefix below.
@@ -58,14 +60,16 @@ nonisolated enum FMP4Parser {
         return try await parsePrefix(
             url: url,
             requestHeaders: requestHeaders,
-            byteCount: prefixBytes
+            byteCount: prefixBytes,
+            session: session
         )
     }
 
     private static func parsePrefix(
         url: URL,
         requestHeaders: [String: String],
-        byteCount: Int
+        byteCount: Int,
+        session: URLSession
     ) async throws -> FMP4Info {
         var req = URLRequest(url: url)
         req.httpShouldHandleCookies = false
@@ -77,8 +81,6 @@ nonisolated enum FMP4Parser {
         // authorization; the identical request succeeds ~2s later. Retry the
         // request itself — failing here makes the resolver re-extract, which
         // mints another cold URL and loops forever on first-request 403s.
-        let session = YouTubeMediaTransport.makeExtractionSession()
-        defer { session.invalidateAndCancel() }
         var lastStatusCode: Int?
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
@@ -101,7 +103,8 @@ nonisolated enum FMP4Parser {
     static func preflightMediaAccess(
         url: URL,
         requestHeaders: [String: String],
-        info: FMP4Info
+        info: FMP4Info,
+        session: URLSession
     ) async throws {
         guard let finalSegment = info.segments.last,
               finalSegment.offset <= Int.max - finalSegment.size
@@ -113,8 +116,6 @@ nonisolated enum FMP4Parser {
             1_048_576,
             finalByteOffset / 4 * 3,
         ]).sorted()
-        let session = YouTubeMediaTransport.makePlaybackSession()
-        defer { session.invalidateAndCancel() }
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             for offset in offsets where offset <= finalByteOffset {

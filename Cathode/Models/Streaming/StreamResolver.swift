@@ -189,26 +189,45 @@ actor StreamResolver {
         _ pair: PlaybackSourceSelector.AdaptivePair
     ) async throws -> PlaybackSource {
         Self.logger.info("Preparing adaptive client=\(String(describing: pair.video.clientKind), privacy: .public) height=\(pair.video.height ?? 0, privacy: .public)")
+        // One pool for this playback: the index, preflight and segment requests
+        // reuse warm googlevideo connections. The proxy owns it once registered.
+        let session = YouTubeMediaTransport.makePlaybackSession()
+        do {
+            return try await prepareAdaptive(pair, session: session)
+        } catch {
+            session.invalidateAndCancel()
+            throw error
+        }
+    }
+
+    private func prepareAdaptive(
+        _ pair: PlaybackSourceSelector.AdaptivePair,
+        session: URLSession
+    ) async throws -> PlaybackSource {
         async let videoInfo = FMP4Parser.parse(
             url: pair.video.url,
             requestHeaders: pair.video.requestHeaders,
-            metadataBytes: pair.video.metadataByteCount
+            metadataBytes: pair.video.metadataByteCount,
+            session: session
         )
         async let audioInfo = FMP4Parser.parse(
             url: pair.audio.url,
             requestHeaders: pair.audio.requestHeaders,
-            metadataBytes: pair.audio.metadataByteCount
+            metadataBytes: pair.audio.metadataByteCount,
+            session: session
         )
         let (parsedVideo, parsedAudio) = try await (videoInfo, audioInfo)
         async let videoAccess: Void = FMP4Parser.preflightMediaAccess(
             url: pair.video.url,
             requestHeaders: pair.video.requestHeaders,
-            info: parsedVideo
+            info: parsedVideo,
+            session: session
         )
         async let audioAccess: Void = FMP4Parser.preflightMediaAccess(
             url: pair.audio.url,
             requestHeaders: pair.audio.requestHeaders,
-            info: parsedAudio
+            info: parsedAudio,
+            session: session
         )
         _ = try await (videoAccess, audioAccess)
         let lease = try await manifests.register(
@@ -220,7 +239,8 @@ actor StreamResolver {
             audioURL: pair.audio.url,
             audioInfo: parsedAudio,
             audioCodec: pair.audio.audioCodec ?? "mp4a.40.2",
-            audioRequestHeaders: pair.audio.requestHeaders
+            audioRequestHeaders: pair.audio.requestHeaders,
+            session: session
         )
         return .adaptive(lease: lease, expiresAt: Self.expiry(of: pair.video.url, pair.audio.url))
     }
