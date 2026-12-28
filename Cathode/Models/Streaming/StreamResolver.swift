@@ -15,7 +15,17 @@ actor StreamResolver {
 
     private let extractor: YouTubeStreamExtractor
     private let manifests: HLSManifestService
-    private var authenticatedMediaRejectedAt: Date?
+    /// Saved so a relaunch doesn't spend its first play re-learning the rejection.
+    private static let rejectedAtKey = "authenticatedMediaRejectedAt"
+    private static let rejectionSkipInterval: TimeInterval = 6 * 60 * 60
+
+    private var authenticatedMediaRejectedAt: Date? {
+        get {
+            let stamp = UserDefaults.standard.double(forKey: Self.rejectedAtKey)
+            return stamp > 0 ? Date(timeIntervalSince1970: stamp) : nil
+        }
+        set { UserDefaults.standard.set(newValue?.timeIntervalSince1970, forKey: Self.rejectedAtKey) }
+    }
 
     private struct FilteredNativeHLSMaster {
         let manifest: String
@@ -118,7 +128,7 @@ actor StreamResolver {
     private func skippingRejected(_ strategy: PlaybackStrategy) -> PlaybackStrategy {
         guard strategy == .authenticatedEmbedded,
               let rejectedAt = authenticatedMediaRejectedAt,
-              Date().timeIntervalSince(rejectedAt) < 30 * 60,
+              Date().timeIntervalSince(rejectedAt) < Self.rejectionSkipInterval,
               let next = strategy.next
         else { return strategy }
         return next
@@ -366,7 +376,7 @@ actor StreamResolver {
         else {
             let statusCode = (segmentResponse as? HTTPURLResponse)?.statusCode ?? -1
             if statusCode == 403, nativeHLS.clientKind == .authenticatedEmbedded {
-                print("Authenticated HLS media rejected; skipping authenticated playback for 30 minutes")
+                print("Authenticated HLS media rejected; skipping authenticated playback for 6 hours")
                 authenticatedMediaRejectedAt = Date()
             }
             throw StreamResolutionError.adaptivePreparation(
