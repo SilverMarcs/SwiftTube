@@ -160,7 +160,7 @@ struct AVPlayerTvos: UIViewControllerRepresentable {
 
     private func makeInfoTabs() -> [UIViewController] {
         let comments = UIHostingController(
-            rootView: PlayerCommentsTab(video: video)
+            rootView: PlayerCommentsTab()
                 .environment(videoManager)
                 .environment(cloudStore)
         )

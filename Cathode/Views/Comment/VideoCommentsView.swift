@@ -36,6 +36,7 @@ struct VideoCommentsView: View {
             nextPageToken = nil
             do {
                 let page = try await InnerTubeAPI.shared.fetchComments(videoId: video.id)
+                guard !Task.isCancelled else { return }
                 comments = page.comments
                 nextPageToken = page.nextPageToken
                 hasLoaded = true
@@ -51,11 +52,13 @@ struct VideoCommentsView: View {
     }
 
     private func loadMore() async {
-        guard let token = nextPageToken, !isLoadingMore else { return }
+        guard let token = nextPageToken, !isLoadingMore, let videoID = commentsVideoID else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
         do {
             let page = try await InnerTubeAPI.shared.fetchMoreComments(continuationToken: token)
+            // The video can change while this page loads; its comments belong to the old one.
+            guard commentsVideoID == videoID else { return }
             comments.append(contentsOf: page.comments)
             nextPageToken = page.nextPageToken
         } catch is CancellationError {
