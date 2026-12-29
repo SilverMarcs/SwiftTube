@@ -1,28 +1,45 @@
 import Foundation
 
 nonisolated enum PlaybackSourceSelector {
-    struct AdaptivePair: Sendable {
+    struct AdaptiveSelection: Sendable {
         let video: YouTubeStream
         let audio: YouTubeStream
+        let alternateAudio: [YouTubeStream]
+        let captions: [YouTubeCaptionTrack]
     }
 
     private static let adaptiveVideoItags: Set<Int> = [134, 135, 136, 137, 298, 299]
     private static let adaptiveAudioItags: Set<Int> = [139, 140]
     private static let progressiveItags: Set<Int> = [18, 22]
 
-    static func adaptivePair(from streams: [YouTubeStream]) -> AdaptivePair? {
+    static func adaptiveSelection(from extraction: YouTubeStreamExtraction) -> AdaptiveSelection? {
+        let streams = extraction.streams
+        let audioStreams = streams.filter {
+            adaptiveAudioItags.contains($0.itag) && $0.isNativelyPlayable && $0.includesAudio && !$0.includesVideo
+        }
         guard let video = streams
             .filter({ adaptiveVideoItags.contains($0.itag) })
             .filter(\.isNativelyPlayable)
             .filter({ $0.includesVideo && !$0.includesAudio })
             .max(by: videoQualityAscending),
-              let audio = streams
-            .filter({ adaptiveAudioItags.contains($0.itag) })
-            .filter(\.isNativelyPlayable)
-            .filter({ $0.includesAudio && !$0.includesVideo })
-            .max(by: audioPreferenceAscending)
+              let audio = audioStreams.max(by: audioPreferenceAscending)
         else { return nil }
-        return AdaptivePair(video: video, audio: audio)
+
+        // Offer one encoding per track, using the same bitrate and DRC
+        // preferences as the default audio.
+        let others = audioStreams.filter {
+            guard let id = $0.audioTrack?.id else { return false }
+            return !id.isEmpty && id != audio.audioTrack?.id
+        }
+        let alternates = Dictionary(grouping: others, by: { $0.audioTrack?.id })
+            .values.compactMap { $0.max(by: audioPreferenceAscending) }
+            .sorted { ($0.audioTrack?.displayName ?? "") < ($1.audioTrack?.displayName ?? "") }
+        return AdaptiveSelection(
+            video: video,
+            audio: audio,
+            alternateAudio: alternates,
+            captions: extraction.captions
+        )
     }
 
     static func progressive(from streams: [YouTubeStream]) -> YouTubeStream? {

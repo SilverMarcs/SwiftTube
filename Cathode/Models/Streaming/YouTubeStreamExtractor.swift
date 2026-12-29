@@ -50,6 +50,7 @@ actor YouTubeStreamExtractor {
         let playabilityStatus: PlayabilityStatus?
         let streamingData: StreamingData?
         let videoDetails: PlayerVideoDetails?
+        let captions: YouTubeCaptions?
 
         struct PlayabilityStatus: Decodable, Sendable {
             let status: String?
@@ -142,6 +143,7 @@ actor YouTubeStreamExtractor {
             if !streamsByIdentity.isEmpty {
                 return YouTubeStreamExtraction(
                     streams: Array(streamsByIdentity.values),
+                    captions: response.captions?.tracks ?? [],
                     details: response.videoDetails
                 )
             }

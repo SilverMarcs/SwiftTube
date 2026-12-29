@@ -55,12 +55,12 @@ actor StreamResolver {
         }
     }
 
-    /// Prefers the adaptive pair and falls back to a progressive stream.
+    /// Prefers the adaptive selection and falls back to a progressive stream.
     private func prepareSource(from extraction: YouTubeStreamExtraction) async throws -> PlaybackSource {
         var preparationFailure: StreamResolutionError?
-        if let pair = PlaybackSourceSelector.adaptivePair(from: extraction.streams) {
+        if let selection = PlaybackSourceSelector.adaptiveSelection(from: extraction) {
             do {
-                return try await prepareAdaptive(pair)
+                return try await prepareAdaptive(selection)
             } catch let error as StreamResolutionError {
                 if case .cancelled = error { throw error }
                 Self.logger.error("Adaptive preparation failed: \(String(describing: error), privacy: .public)")
@@ -82,63 +82,22 @@ actor StreamResolver {
     }
 
     private func prepareAdaptive(
-        _ pair: PlaybackSourceSelector.AdaptivePair
+        _ selection: PlaybackSourceSelector.AdaptiveSelection
     ) async throws -> PlaybackSource {
-        Self.logger.info("Preparing adaptive height=\(pair.video.height ?? 0, privacy: .public)")
+        Self.logger.info("Preparing adaptive height=\(selection.video.height ?? 0, privacy: .public)")
         // One pool for this playback: the index, preflight and segment requests
         // reuse warm googlevideo connections. The proxy owns it once registered.
         let session = YouTubeMediaTransport.makePlaybackSession()
         do {
-            return try await prepareAdaptive(pair, session: session)
+            async let videoInfo = selection.video.prepareForPlayback(using: session)
+            async let audioInfo = selection.audio.prepareForPlayback(using: session)
+            let playlists = try await HLSPlaylists(selection: selection, videoInfo: videoInfo, audioInfo: audioInfo)
+            let lease = try await manifests.register(playlists, session: session)
+            return .adaptive(lease: lease, expiresAt: Self.expiry(of: selection.video.url, selection.audio.url))
         } catch {
             session.invalidateAndCancel()
             throw error
         }
-    }
-
-    private func prepareAdaptive(
-        _ pair: PlaybackSourceSelector.AdaptivePair,
-        session: URLSession
-    ) async throws -> PlaybackSource {
-        async let videoInfo = FMP4Parser.parse(
-            url: pair.video.url,
-            requestHeaders: pair.video.requestHeaders,
-            metadataBytes: pair.video.metadataByteCount,
-            session: session
-        )
-        async let audioInfo = FMP4Parser.parse(
-            url: pair.audio.url,
-            requestHeaders: pair.audio.requestHeaders,
-            metadataBytes: pair.audio.metadataByteCount,
-            session: session
-        )
-        let (parsedVideo, parsedAudio) = try await (videoInfo, audioInfo)
-        async let videoAccess: Void = FMP4Parser.preflightMediaAccess(
-            url: pair.video.url,
-            requestHeaders: pair.video.requestHeaders,
-            info: parsedVideo,
-            session: session
-        )
-        async let audioAccess: Void = FMP4Parser.preflightMediaAccess(
-            url: pair.audio.url,
-            requestHeaders: pair.audio.requestHeaders,
-            info: parsedAudio,
-            session: session
-        )
-        _ = try await (videoAccess, audioAccess)
-        let lease = try await manifests.register(
-            videoURL: pair.video.url,
-            videoInfo: parsedVideo,
-            videoCodec: pair.video.videoCodec ?? "avc1.4d4028",
-            videoBandwidth: max(pair.video.bitrate, 2_000_000),
-            videoRequestHeaders: pair.video.requestHeaders,
-            audioURL: pair.audio.url,
-            audioInfo: parsedAudio,
-            audioCodec: pair.audio.audioCodec ?? "mp4a.40.2",
-            audioRequestHeaders: pair.audio.requestHeaders,
-            session: session
-        )
-        return .adaptive(lease: lease, expiresAt: Self.expiry(of: pair.video.url, pair.audio.url))
     }
 
     private static func expiry(of urls: URL...) -> Date {

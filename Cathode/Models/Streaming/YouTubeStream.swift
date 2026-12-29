@@ -28,4 +28,22 @@ nonisolated struct YouTubeStream: Sendable {
         let audioIsPlayable = !includesAudio || audioCodec != nil
         return videoIsPlayable && audioIsPlayable
     }
+
+    /// Check the index and access beyond the first MiB for each selected
+    /// stream. Alternate audio only reaches here when its playlist is requested.
+    func prepareForPlayback(using session: URLSession) async throws -> FMP4Info {
+        let info = try await FMP4Parser.parse(
+            url: url,
+            requestHeaders: requestHeaders,
+            metadataBytes: metadataByteCount,
+            session: session
+        )
+        try await FMP4Parser.preflightMediaAccess(
+            url: url,
+            requestHeaders: requestHeaders,
+            info: info,
+            session: session
+        )
+        return info
+    }
 }

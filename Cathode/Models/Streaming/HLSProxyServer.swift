@@ -24,10 +24,12 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         var timeoutTask: Task<Void, Never>?
     }
 
-    private struct MediaSource: Sendable {
-        let url: URL
-        let requestHeaders: [String: String]
-        let session: URLSession
+    private struct Registration: Sendable {
+        let playlists: HLSPlaylists
+        var session: URLSession
+        // AVPlayer requests the complete WebVTT file again on seeks.
+        // Keep only the last selected track for the lifetime of this lease.
+        var lastSubtitle: (url: URL, data: Data)?
     }
 
     private enum MediaProxyError: Error {
@@ -40,70 +42,22 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "hls-proxy")
-    private var manifests: [String: String] = [:]
-    private var mediaSources: [String: MediaSource] = [:]
-    private var registrationSessions: [String: URLSession] = [:]
+    private var registrations: [String: Registration] = [:]
     private var alive = false
     private(set) var boundPort: UInt16 = 0
 
     /// Registers an immutable manifest set and returns a lease that removes it
     /// when its owning player goes away. Each resolution gets unique paths so
     /// resolving a Short or another window cannot overwrite an active player.
-    func register(
-        videoURL: URL,
-        videoInfo: FMP4Info,
-        videoCodec: String,
-        videoBandwidth: Int,
-        videoRequestHeaders: [String: String],
-        audioURL: URL,
-        audioInfo: FMP4Info,
-        audioCodec: String,
-        audioRequestHeaders: [String: String],
-        session playbackSession: URLSession
-    ) -> HLSManifestLease? {
+    func register(_ playlists: HLSPlaylists, session: URLSession) -> HLSManifestLease? {
         let namespace = UUID().uuidString.lowercased()
         let basePath = "/streams/\(namespace)"
         let port = queue.sync { boundPort }
         guard port != 0 else { return nil }
 
-        let localBaseURL = "http://127.0.0.1:\(port)\(basePath)"
-        let videoPath = "\(basePath)/video.mp4"
-        let audioPath = "\(basePath)/audio.m4a"
-        let videoPlaylist = Self.makePlaylist(
-            streamURL: "\(localBaseURL)/video.mp4",
-            info: videoInfo
-        )
-        let audioPlaylist = Self.makePlaylist(
-            streamURL: "\(localBaseURL)/audio.m4a",
-            info: audioInfo
-        )
-        let master = """
-        #EXTM3U
-        #EXT-X-VERSION:7
-        #EXT-X-INDEPENDENT-SEGMENTS
-        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="default",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
-        #EXT-X-STREAM-INF:BANDWIDTH=\(videoBandwidth),CODECS="\(videoCodec),\(audioCodec)",AUDIO="aud"
-        video.m3u8
-        """
+        guard let url = URL(string: "http://127.0.0.1:\(port)\(basePath)/master.m3u8") else { return nil }
         queue.sync {
-            manifests["\(basePath)/master.m3u8"] = master
-            manifests["\(basePath)/video.m3u8"] = videoPlaylist
-            manifests["\(basePath)/audio.m3u8"] = audioPlaylist
-            mediaSources[videoPath] = MediaSource(
-                url: videoURL,
-                requestHeaders: videoRequestHeaders,
-                session: playbackSession
-            )
-            mediaSources[audioPath] = MediaSource(
-                url: audioURL,
-                requestHeaders: audioRequestHeaders,
-                session: playbackSession
-            )
-            registrationSessions[basePath] = playbackSession
-        }
-        guard let url = URL(string: "http://127.0.0.1:\(port)\(basePath)/master.m3u8") else {
-            removeRegistration(at: basePath)
-            return nil
+            registrations[basePath] = Registration(playlists: playlists, session: session)
         }
         return HLSManifestLease(url: url) { [weak self] in
             self?.removeRegistration(at: basePath)
@@ -112,34 +66,8 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
 
     private func removeRegistration(at basePath: String) {
         queue.async { [weak self] in
-            guard let self else { return }
-            let session = self.registrationSessions.removeValue(forKey: basePath)
-            self.manifests = self.manifests.filter { !$0.key.hasPrefix(basePath) }
-            self.mediaSources = self.mediaSources.filter { !$0.key.hasPrefix(basePath) }
-            session?.invalidateAndCancel()
+            self?.registrations.removeValue(forKey: basePath)?.session.invalidateAndCancel()
         }
-    }
-
-    private static func makePlaylist(streamURL: String, info: FMP4Info) -> String {
-        let maxDur = info.segments.map(\.duration).max() ?? 6.0
-        var lines: [String] = [
-            "#EXTM3U",
-            "#EXT-X-VERSION:7",
-            "#EXT-X-PLAYLIST-TYPE:VOD",
-            "#EXT-X-TARGETDURATION:\(Int(maxDur.rounded(.up)))",
-            "#EXT-X-MAP:URI=\"\(streamURL)?start=0&length=\(info.initSize)\"",
-        ]
-        for seg in info.segments {
-            let duration = seg.duration.formatted(
-                .number
-                    .locale(Locale(identifier: "en_US_POSIX"))
-                    .precision(.fractionLength(6))
-            )
-            lines.append("#EXTINF:\(duration),")
-            lines.append("\(streamURL)?start=\(seg.offset)&length=\(seg.size)")
-        }
-        lines.append("#EXT-X-ENDLIST")
-        return lines.joined(separator: "\n")
     }
 
     /// (Re)creates the listener. Any previous listener is cancelled and
@@ -242,22 +170,9 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
     /// signed upstream URLs remain fresh. Replace them without changing any
     /// registered path or manifest URL.
     private func refreshRegistrationTransports() {
-        let basePaths = Array(registrationSessions.keys)
-        for basePath in basePaths {
-            let previousSession = registrationSessions[basePath]
-            let freshSession = YouTubeMediaTransport.makePlaybackSession()
-            registrationSessions[basePath] = freshSession
-
-            let mediaPaths = mediaSources.keys.filter { $0.hasPrefix(basePath) }
-            for path in mediaPaths {
-                guard let source = mediaSources[path] else { continue }
-                mediaSources[path] = MediaSource(
-                    url: source.url,
-                    requestHeaders: source.requestHeaders,
-                    session: freshSession
-                )
-            }
-            previousSession?.invalidateAndCancel()
+        for path in registrations.keys {
+            registrations[path]?.session.invalidateAndCancel()
+            registrations[path]?.session = YouTubeMediaTransport.makePlaybackSession()
         }
     }
 
@@ -294,27 +209,78 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
     }
 
     private func respond(_ conn: NWConnection, target: String) {
-        let components = URLComponents(string: "http://127.0.0.1\(target)")
-        let pathOnly = components?.path ?? target
-        if pathOnly == "/health" {
+        guard let components = URLComponents(string: "http://127.0.0.1\(target)"),
+              let path = components.url else {
+            sendResponse(conn, status: "400 Bad Request", contentType: nil, body: Data())
+            return
+        }
+        if path.path == "/health" {
             sendResponse(conn, status: "200 OK", contentType: nil, body: Data())
-        } else if let body = manifests[pathOnly] {
-            sendResponse(
-                conn,
-                status: "200 OK",
-                contentType: "application/vnd.apple.mpegurl",
-                body: Data(body.utf8)
-            )
-        } else if let source = mediaSources[pathOnly],
-                  let range = Self.mediaRange(from: components) {
-            proxyMedia(conn, source: source, range: range)
-        } else {
+            return
+        }
+        let basePath = path.deletingLastPathComponent().path
+        guard let registration = registrations[basePath] else {
+            sendResponse(conn, status: "404 Not Found", contentType: nil, body: Data())
+            return
+        }
+        let session = registration.session
+        switch registration.playlists.resources[path.lastPathComponent] {
+        case .playlist(let body):
+            sendPlaylist(conn, body)
+        case .media(let source):
+            guard let range = Self.mediaRange(from: components) else {
+                sendResponse(conn, status: "400 Bad Request", contentType: nil, body: Data())
+                return
+            }
+            proxyMedia(conn, source: source, session: session, range: range)
+        case .subtitle(let url):
+            if let cached = registration.lastSubtitle, cached.url == url {
+                sendResponse(conn, status: "200 OK", contentType: "text/vtt", body: cached.data)
+            } else {
+                proxySubtitle(conn, url: url, basePath: basePath, session: session)
+            }
+        case .alternateAudioPlaylist(let stream, let filename):
+            proxyAudioPlaylist(conn, stream: stream, filename: filename, session: session)
+        case nil:
             sendResponse(conn, status: "404 Not Found", contentType: nil, body: Data())
         }
     }
 
-    private static func mediaRange(from components: URLComponents?) -> String? {
-        let queryItems = components?.queryItems ?? []
+    private func sendPlaylist(_ conn: NWConnection, _ body: String) {
+        sendResponse(conn, status: "200 OK", contentType: "application/vnd.apple.mpegurl", body: Data(body.utf8))
+    }
+
+    private func proxyAudioPlaylist(_ conn: NWConnection, stream: YouTubeStream, filename: String, session: URLSession) {
+        Task {
+            do {
+                let info = try await stream.prepareForPlayback(using: session)
+                sendPlaylist(conn, HLSPlaylists.mediaPlaylist(filename: filename, info: info))
+            } catch {
+                sendResponse(conn, status: "502 Bad Gateway", contentType: nil, body: Data())
+            }
+        }
+    }
+
+    private func proxySubtitle(_ conn: NWConnection, url: URL, basePath: String, session: URLSession) {
+        Task {
+            do {
+                var request = URLRequest(url: url)
+                request.setValue(InnerTubeClients.VisionOS.userAgent, forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await session.data(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200,
+                      data.starts(with: "WEBVTT".utf8) else { throw MediaProxyError.invalidResponse }
+                queue.async {
+                    self.registrations[basePath]?.lastSubtitle = (url, data)
+                }
+                sendResponse(conn, status: "200 OK", contentType: "text/vtt", body: data)
+            } catch {
+                sendResponse(conn, status: "502 Bad Gateway", contentType: nil, body: Data())
+            }
+        }
+    }
+
+    private static func mediaRange(from components: URLComponents) -> String? {
+        let queryItems = components.queryItems ?? []
         guard let startValue = queryItems.first(where: { $0.name == "start" })?.value,
               let lengthValue = queryItems.first(where: { $0.name == "length" })?.value,
               let start = Int64(startValue),
@@ -328,7 +294,8 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
 
     private func proxyMedia(
         _ conn: NWConnection,
-        source: MediaSource,
+        source: YouTubeStream,
+        session: URLSession,
         range: String
     ) {
         Task { [weak self] in
@@ -338,7 +305,7 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
             }
 
             do {
-                let (data, contentType) = try await fetchMedia(source: source, range: range)
+                let (data, contentType) = try await fetchMedia(source: source, session: session, range: range)
                 sendResponse(
                     conn,
                     status: "200 OK",
@@ -358,7 +325,8 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
     }
 
     private func fetchMedia(
-        source: MediaSource,
+        source: YouTubeStream,
+        session: URLSession,
         range: String
     ) async throws -> (Data, String) {
         var lastError: Error = MediaProxyError.invalidResponse
@@ -373,15 +341,15 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
                     request.setValue(value, forHTTPHeaderField: header)
                 }
 
-                let session = attempt == 0
-                    ? source.session
+                let transport = attempt == 0
+                    ? session
                     : YouTubeMediaTransport.makePlaybackSession()
                 defer {
                     if attempt > 0 {
-                        session.invalidateAndCancel()
+                        transport.invalidateAndCancel()
                     }
                 }
-                let (data, response) = try await session.data(for: request)
+                let (data, response) = try await transport.data(for: request)
                 guard let http = response as? HTTPURLResponse else {
                     throw MediaProxyError.invalidResponse
                 }

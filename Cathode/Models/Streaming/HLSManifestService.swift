@@ -9,31 +9,9 @@ actor HLSManifestService {
     private var startTask: Task<Void, Error>?
     private var startAttemptID: UUID?
 
-    func register(
-        videoURL: URL,
-        videoInfo: FMP4Info,
-        videoCodec: String,
-        videoBandwidth: Int,
-        videoRequestHeaders: [String: String],
-        audioURL: URL,
-        audioInfo: FMP4Info,
-        audioCodec: String,
-        audioRequestHeaders: [String: String],
-        session: URLSession
-    ) async throws -> HLSManifestLease {
+    func register(_ playlists: HLSPlaylists, session: URLSession) async throws -> HLSManifestLease {
         try await ensureRunning()
-        guard let lease = server.register(
-            videoURL: videoURL,
-            videoInfo: videoInfo,
-            videoCodec: videoCodec,
-            videoBandwidth: videoBandwidth,
-            videoRequestHeaders: videoRequestHeaders,
-            audioURL: audioURL,
-            audioInfo: audioInfo,
-            audioCodec: audioCodec,
-            audioRequestHeaders: audioRequestHeaders,
-            session: session
-        ) else {
+        guard let lease = server.register(playlists, session: session) else {
             throw StreamResolutionError.manifestServer("Unable to create a localhost manifest URL.")
         }
         return lease

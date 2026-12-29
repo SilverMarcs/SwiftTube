@@ -5,11 +5,12 @@ nonisolated struct YouTubeAudioTrackMetadata: Sendable {
     let displayName: String
     let isAutoDubbed: Bool
 
+    var languageTag: String? {
+        id.split(separator: ".").first.map(String.init)
+    }
+
     var primaryLanguageCode: String? {
-        guard let languageTag = id.split(separator: ".").first,
-              let primaryCode = languageTag.split(separator: "-").first
-        else { return nil }
-        return primaryCode.lowercased()
+        languageTag?.split(separator: "-").first?.lowercased()
     }
 
     var isOriginal: Bool {
