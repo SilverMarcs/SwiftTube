@@ -35,6 +35,10 @@ struct SettingsView: View {
                     #endif
             }
 
+            Section {
+                SupportButton(appName: "Cathode")
+            }
+
             Section("Cache") {
                 CacheManagerView()
             }

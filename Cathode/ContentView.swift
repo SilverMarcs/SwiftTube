@@ -116,7 +116,7 @@ struct ContentView: View {
             }
         }
         .environment(shorts)
-        .fullScreenCover(isPresented: $manager.isExpanded) {
+        .fullScreenCover(isPresented: $manager.isExpanded, onDismiss: manager.playerDidDisappear) {
             if let video = manager.currentVideo {
                 VideoDetailView(video: video) {
                     AVPlayerViewIos()
@@ -125,5 +125,6 @@ struct ContentView: View {
             }
         }
         #endif
+        .tipPrompt(appName: "Cathode", isPresented: $manager.showTipPrompt)
     }
 }

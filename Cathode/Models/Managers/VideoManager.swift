@@ -15,6 +15,7 @@ final class VideoManager {
 
     var isExpanded = false
     var showUpNext = false
+    var showTipPrompt = false
 
     private var playbackSession: PlaybackSession?
 
@@ -359,6 +360,7 @@ final class VideoManager {
     // MARK: - Selection and recovery
 
     func setVideo(_ video: Video, autoPlay: Bool = true) {
+        showTipPrompt = false
         isExpanded = autoPlay
         persistCurrentTime()
         guard video.id != currentVideo?.id || currentVideoIsStaged else { return }
@@ -873,7 +875,33 @@ final class VideoManager {
         #if !os(macOS)
         guard !playerHost.isPictureInPictureActive else { return }
         #endif
+        #if os(tvOS)
         player?.pause()
+        #elseif os(iOS)
+        // A collapsed iOS player can keep playing in the mini player.
+        guard player?.timeControlStatus == .paused else { return }
+        #endif
+
+        guard TipStore.canPrompt, !showUpNext,
+              case .ready = playbackSession?.phase,
+              let video = currentVideo, !video.isShort, !video.isLive,
+              let player,
+              let item = player.currentItem, item.status == .readyToPlay
+        else { return }
+        let duration = item.duration.seconds
+        let position = player.currentTime().seconds
+        guard duration.isFinite, duration > 60, position.isFinite, position >= 0.9 * duration else { return }
+
+        let key = "tipCompletedVideoIDs"
+        let defaults = UserDefaults.standard
+        let completed = defaults.stringArray(forKey: key) ?? []
+        guard !completed.contains(video.id) else { return }
+        if completed.count < 2 {
+            defaults.set(completed + [video.id], forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+            showTipPrompt = true
+        }
     }
 
     func togglePlayPause() {

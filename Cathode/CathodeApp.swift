@@ -79,6 +79,7 @@ struct CathodeApp: App {
         Window("Media Player", id: "media-player") {
             AVPlayerViewMac()
                 .modifier(sharedEnvironment)
+                .onDisappear { videoManager.playerDidDisappear() }
         }
         .restorationBehavior(.disabled)
     }
@@ -133,6 +134,7 @@ struct CathodeApp: App {
     #endif
 
     init() {
+        TipStore.start()
         AVPlayer.isObservationEnabled = true
 
         #if !os(macOS)
