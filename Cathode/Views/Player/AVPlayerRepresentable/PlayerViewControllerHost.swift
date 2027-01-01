@@ -28,8 +28,17 @@ final class PlayerViewControllerHost: NSObject {
     private var restoreTimeoutTask: Task<Void, Never>?
     #if os(iOS)
     private weak var fullScreenWindowScene: UIWindowScene?
+    private weak var pictureInPictureSourceContainer: UIViewController?
     private var sceneActivationObserver: NSObjectProtocol?
     #endif
+
+    private var isPlayerPresented: Bool {
+        #if os(iOS)
+        // AVKit detaches the inline view while presenting full screen.
+        if fullScreenWindowScene != nil { return true }
+        #endif
+        return playerViewController.viewIfLoaded?.window != nil
+    }
 
     override init() {
         super.init()
@@ -103,6 +112,11 @@ final class PlayerViewControllerHost: NSObject {
         if pendingRestoreCompletion != nil {
             finishPendingRestore(restored: true)
         } else if isPictureInPictureActive {
+            #if os(iOS)
+            // Swiping out of full screen reveals the original container.
+            // Only a new presentation should bring the video back from PiP.
+            guard container !== pictureInPictureSourceContainer else { return }
+            #endif
             // The player UI was opened from inside the app (a new video, or the
             // mini player) while the video floats. Bring it back inline instead
             // of showing AVKit's "playing in Picture in Picture" placeholder.
@@ -152,18 +166,31 @@ final class PlayerViewControllerHost: NSObject {
 }
 
 extension PlayerViewControllerHost: AVPlayerViewControllerDelegate {
+    #if os(iOS)
+    func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(
+        _ playerViewController: AVPlayerViewController
+    ) -> Bool {
+        // Keep full screen as PiP's return target instead of falling back
+        // to the inline player underneath it.
+        fullScreenWindowScene == nil
+    }
+    #endif
+
     func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        #if os(iOS)
+        pictureInPictureSourceContainer = playerViewController.parent
+        #endif
         isPictureInPictureActive = true
     }
 
     func playerViewControllerDidStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
-        // Collapse the player so the rest of the app is usable while the video
-        // floats. On iOS, PiP that started because the app went to the
-        // background keeps the player expanded so returning restores in place.
+        // On iOS, collapse only for explicit PiP from the inline player.
+        // Full-screen and background transitions restore in place.
         #if os(tvOS)
         onPresentationRequest?(false)
-        #else
-        if playerViewController.view.window?.windowScene?.activationState == .foregroundActive {
+        #elseif os(iOS)
+        if fullScreenWindowScene == nil,
+           playerViewController.view.window?.windowScene?.activationState == .foregroundActive {
             onPresentationRequest?(false)
         }
         #endif
@@ -179,14 +206,14 @@ extension PlayerViewControllerHost: AVPlayerViewControllerDelegate {
 
     func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
         isPictureInPictureActive = false
-        finishPendingRestore(restored: playerViewController.view.window != nil)
+        finishPendingRestore(restored: isPlayerPresented)
     }
 
     func playerViewController(
         _ playerViewController: AVPlayerViewController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        if playerViewController.view.window != nil {
+        if isPlayerPresented {
             completionHandler(true)
             return
         }
@@ -196,7 +223,7 @@ extension PlayerViewControllerHost: AVPlayerViewControllerDelegate {
         restoreTimeoutTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard let self else { return }
-            self.finishPendingRestore(restored: self.playerViewController.view.window != nil)
+            self.finishPendingRestore(restored: self.isPlayerPresented)
         }
     }
 
