@@ -32,12 +32,10 @@ nonisolated enum InnerTubeClients {
     }
 
     enum TV {
+        static let playerUserAgent = "Mozilla/5.0 (DirectFB; Linux x86_64) Cobalt/4.13031-qa (unlike Gecko) Starboard/1"
         static let name      = "TVHTML5"
         static let nameID    = "7"
         static let version   = "7.20260311.12.00"
     }
 
-    enum WebSafari {
-        static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
-    }
 }

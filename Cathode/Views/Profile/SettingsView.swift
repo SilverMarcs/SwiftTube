@@ -28,13 +28,6 @@ struct SettingsView: View {
                     #endif
             }
 
-            Section("Watch History Sync") {
-                YTCookieAuthRow()
-                    #if os(tvOS)
-                    .foregroundStyle(.primary)
-                    #endif
-            }
-
             Section {
                 SupportButton(appName: "Cathode")
             }

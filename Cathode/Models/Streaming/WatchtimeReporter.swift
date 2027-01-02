@@ -2,12 +2,8 @@ import AVFoundation
 import Foundation
 import OSLog
 
-/// Mirrors YouTube's web-client watchtime ping cadence: one `/api/stats/playback`
-/// on start, then `/api/stats/watchtime` every ~5s with `st`/`et` segment params.
-/// Tracking URLs are pre-bound to the account server-side so YT records the view.
-///
-/// No-op when cookie authentication cannot be refreshed. The fetch task is
-/// fire-and-forget; pings only start once account-bound tracking URLs land.
+/// Fetch signed-in TV tracking separately from media extraction. Report
+/// playback once, then send watched segments and the final playhead in order.
 @MainActor
 final class WatchtimeReporter {
     private static let segmentInterval: TimeInterval = 5
@@ -19,6 +15,7 @@ final class WatchtimeReporter {
     /// Forward playhead delta beyond wall delta + this slack counts as a seek.
     private static let seekSlack: TimeInterval = 2
 
+    private var accountSessionID: UUID?
     private var cpn: String?
     private var trackingURLs: PlaybackTrackingURLs?
     private var videoId: String?
@@ -53,6 +50,8 @@ final class WatchtimeReporter {
         lastTickTime = .distantPast
         lastFinalizedPosition = nil
 
+        let auth = YTTVAuthManager.shared
+        accountSessionID = auth.isSignedIn ? auth.sessionID : nil
         cpn = InnerTubeAPI.generateCPN()
         videoId = video.id
         sessionStartedAt = Date()
@@ -63,9 +62,10 @@ final class WatchtimeReporter {
     private func fetchTrackingURLsIfNeeded() {
         guard trackingURLs == nil, fetchTask == nil,
               Date() >= nextTrackingFetchAt,
-              let id = videoId, let currentSessionID = sessionID else { return }
+              let accountSessionID, accountSessionID == YTTVAuthManager.shared.sessionID,
+              let cpn, let id = videoId, let currentSessionID = sessionID else { return }
         reportingState = WatchtimeReportingState()
-        let task = Task { await Self.fetchTrackingURLs(videoId: id) }
+        let task = Task { await Self.fetchTrackingURLs(videoId: id, cpn: cpn, accountSessionID: accountSessionID) }
         fetchTask = task
         Task { [weak self] in
             let urls = await task.value
@@ -73,7 +73,7 @@ final class WatchtimeReporter {
             self.trackingURLs = urls
             self.fetchTask = nil
             // A failed initial setup must not disable the entire video. Retry
-            // while playback continues, without hammering the watch page.
+            // while playback continues, without hammering the player endpoint.
             self.nextTrackingFetchAt = Date().addingTimeInterval(30)
         }
     }
@@ -96,9 +96,6 @@ final class WatchtimeReporter {
             self.playbackStarted = false
             self.lastFinalizedPosition = nil
             self.nextTrackingFetchAt = Date().addingTimeInterval(30)
-            if YTCookieAuth.shared.historySyncStatus != .needsSignIn {
-                YTCookieAuth.shared.setHistorySyncStatus(.unavailable)
-            }
         }
     }
 
@@ -205,13 +202,13 @@ final class WatchtimeReporter {
         }
     }
 
-    private static func fetchTrackingURLs(videoId: String) async -> PlaybackTrackingURLs? {
+    private static func fetchTrackingURLs(videoId: String, cpn: String, accountSessionID: UUID) async -> PlaybackTrackingURLs? {
         for attempt in 0..<maximumNetworkAttempts {
             if Task.isCancelled { return nil }
-            // Re-read cookie state on every attempt: iCloud/WebKit bootstrap can
-            // finish after the first request, especially on a cold launch.
-            await YTCookieAuth.shared.refreshSignInState()
-            if let urls = await InnerTubeAPI.shared.fetchAuthenticatedTrackingURLs(videoId: videoId) {
+            guard accountSessionID == YTTVAuthManager.shared.sessionID else { return nil }
+            if let urls = await InnerTubeAPI.shared.fetchAuthenticatedTrackingURLs(
+                videoId: videoId, cpn: cpn, sessionID: accountSessionID
+            ) {
                 return urls
             }
             if attempt + 1 < maximumNetworkAttempts {
@@ -238,7 +235,6 @@ final class WatchtimeReporter {
                 return true
             }
             if attempt + 1 < maximumNetworkAttempts {
-                await YTCookieAuth.shared.refreshSignInState()
                 try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
             }
         }
@@ -266,7 +262,6 @@ final class WatchtimeReporter {
                 return true
             }
             if attempt + 1 < maximumNetworkAttempts {
-                await YTCookieAuth.shared.refreshSignInState()
                 try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
             }
         }

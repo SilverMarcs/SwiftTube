@@ -81,9 +81,7 @@ public actor InnerTubeAPI {
         config.timeoutIntervalForRequest = Self.requestTimeoutInterval
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = true
-        // Native API calls are either anonymous or carry explicit OAuth/cookie
-        // headers. Never let WebKit sign-in cookies leak into unrelated player
-        // extraction requests through the shared cookie store.
+        // Authentication is explicit. Keep anonymous requests isolated.
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         self.session = URLSession(configuration: config)

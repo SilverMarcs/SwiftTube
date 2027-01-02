@@ -1,12 +1,3 @@
-//
-//  InnerTubeAPI+Watchtime.swift
-//  Cathode
-//
-//  Watch-history reporting for the native AVPlayer path. Uses YouTube's web
-//  watch page authenticated with the isolated cookie snapshot. Tracking is
-//  independent of the client used to obtain the media stream.
-//
-
 import Foundation
 import OSLog
 
@@ -27,58 +18,51 @@ extension InnerTubeAPI {
 
     // MARK: - Account-bound tracking URLs
 
-    public func fetchAuthenticatedTrackingURLs(videoId: String) async -> PlaybackTrackingURLs? {
-        await YTCookieAuth.shared.validateAndRenew()
-        var responseSessionID: UUID?
-        guard var components = URLComponents(string: "https://www.youtube.com/watch") else { return nil }
-        components.queryItems = [
-            URLQueryItem(name: "v", value: videoId),
-            URLQueryItem(name: "hl", value: "en"),
-        ]
-        guard let url = components.url,
-              let cookies = await YTCookieAuth.shared.cookieHeader(for: url) else {
-            await YTCookieAuth.shared.setHistorySyncStatus(.needsSignIn)
-            return nil
-        }
+    func fetchAuthenticatedTrackingURLs(
+        videoId: String, cpn: String, sessionID: UUID
+    ) async -> PlaybackTrackingURLs? {
         do {
-            // Fetch account-bound tracking independently of media extraction.
-            // All playback strategies use this same reporting path.
-            // A separate WEB /player POST can return loggedOut=true despite
-            // valid cookies, whereas the authenticated watch page retains them.
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-            request.httpShouldHandleCookies = false
-            request.setValue(cookies, forHTTPHeaderField: "Cookie")
-            request.setValue(InnerTubeClients.WebSafari.userAgent, forHTTPHeaderField: "User-Agent")
-            request.setValue("https://www.youtube.com", forHTTPHeaderField: "Referer")
-            let response = try await YTCookieAuth.shared.sendAuthenticated(request)
-            responseSessionID = response.sessionID
-            let data = response.data
-            let status = response.http.statusCode
-            guard (200..<300).contains(status), let html = String(data: data, encoding: .utf8) else {
-                Self.watchtimeLogger.error("Authenticated watch page returned HTTP \(status)")
-                await YTCookieAuth.shared.setHistorySyncStatus(.unavailable, for: responseSessionID)
-                return nil
-            }
-            var tracking = try WatchPageTrackingParser.parse(html, videoID: videoId)
-            tracking.sessionID = response.sessionID
-            guard await YTCookieAuth.shared.isCurrentSession(response.sessionID) else { return nil }
-            await YTCookieAuth.shared.setHistorySyncStatus(.authenticated, for: response.sessionID)
-            Self.watchtimeLogger.info("Received authenticated watch-page tracking configuration")
-            return tracking
-        } catch is CancellationError {
-            return nil
-        } catch WatchPageTrackingParser.Failure.unauthenticated {
-            await YTCookieAuth.shared.setHistorySyncStatus(.needsSignIn, for: responseSessionID)
-            await YTCookieAuth.shared.recoverSession()
-            Self.watchtimeLogger.error("Watch page is signed out; refusing anonymous tracking URLs")
-            return nil
+            let bootstrap = try await YouTubeStreamExtractor.shared.watchBootstrap(videoID: videoId)
+            guard let token = await trackingToken(for: sessionID) else { return nil }
+            let tv = InnerTubeClients.TV.self
+            let client = [
+                "clientName": tv.name, "clientVersion": tv.version, "clientScreen": "WATCH",
+                "userAgent": tv.playerUserAgent, "visitorData": bootstrap.visitorData,
+                "hl": "en", "gl": "US",
+            ]
+            let body: [String: Any] = [
+                "context": ["client": client],
+                "videoId": videoId, "cpn": cpn,
+                "contentCheckOk": true, "racyCheckOk": true,
+                "playbackContext": ["contentPlaybackContext": [
+                    "signatureTimestamp": bootstrap.signatureTimestamp,
+                    "html5Preference": "HTML5_PREF_WANTS",
+                ]],
+            ]
+            var request = URLRequest(url: baseURL.appendingPathComponent("player"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(tv.playerUserAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue(tv.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
+            request.setValue(tv.version, forHTTPHeaderField: "X-YouTube-Client-Version")
+            request.setValue(bootstrap.visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let player = try await sendJSON(request)
+            return PlaybackTrackingURLs(player: player, videoId: videoId, sessionID: sessionID)
         } catch {
-            if Task.isCancelled { return nil }
-            await YTCookieAuth.shared.setHistorySyncStatus(.unavailable, for: responseSessionID)
-            // Do not log response bodies or signed tracking URLs.
-            Self.watchtimeLogger.error("Could not read authenticated watch-page tracking configuration")
+            Self.watchtimeLogger.error("TV tracking configuration unavailable")
             return nil
         }
+    }
+
+    @MainActor
+    private func trackingToken(for sessionID: UUID) async -> String? {
+        let auth = YTTVAuthManager.shared
+        guard auth.isSignedIn, auth.sessionID == sessionID,
+              let token = try? await auth.validAccessToken(),
+              auth.sessionID == sessionID else { return nil }
+        return token
     }
 
     // MARK: - Pings
@@ -89,10 +73,8 @@ extension InnerTubeAPI {
         trackingURLs: PlaybackTrackingURLs,
         runtime: TimeInterval
     ) async -> Bool {
-        guard await YTCookieAuth.shared.isCurrentSession(trackingURLs.sessionID) else { return false }
-        let statusCode = await pingTrackingURL(
+        await pingTrackingURL(
             trackingURLs.playbackURL,
-            usesPOST: trackingURLs.usesPOST,
             sessionID: trackingURLs.sessionID,
             extraParams: [
                 "ver": "2",
@@ -106,7 +88,6 @@ extension InnerTubeAPI {
                 "splay": "1",
             ]
         )
-        return (200..<300).contains(statusCode)
     }
 
     public func reportWatchtime(
@@ -117,16 +98,17 @@ extension InnerTubeAPI {
         segmentEnd: TimeInterval,
         runtime: TimeInterval
     ) async -> Bool {
-        guard await YTCookieAuth.shared.isCurrentSession(trackingURLs.sessionID) else { return false }
-        let statusCode = await pingTrackingURL(
+        await pingTrackingURL(
             trackingURLs.watchtimeURL,
-            usesPOST: trackingURLs.usesPOST,
             sessionID: trackingURLs.sessionID,
             extraParams: [
                 "ver": "2",
                 "cpn": cpn,
                 "docid": videoId,
                 "cmt": trackingTime(segmentEnd),
+                // TV player requests carry the same nonce. Commit each
+                // segment so the latest position survives an abrupt exit.
+                "final": "1",
                 "st": trackingTime(segmentStart),
                 "et": trackingTime(segmentEnd),
                 "fs": "0",
@@ -137,7 +119,6 @@ extension InnerTubeAPI {
                 "muted": "0",
             ]
         )
-        return (200..<300).contains(statusCode)
     }
 
     private func trackingTime(_ value: TimeInterval) -> String {
@@ -153,10 +134,9 @@ extension InnerTubeAPI {
 
     private func pingTrackingURL(
         _ baseURL: URL,
-        usesPOST: Bool,
-        sessionID: UUID?,
+        sessionID: UUID,
         extraParams: [String: String]
-    ) async -> Int {
+    ) async -> Bool {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         var items = comps?.queryItems ?? []
         // YouTube may include default timing values in the base URL. The
@@ -167,35 +147,17 @@ extension InnerTubeAPI {
             items.append(URLQueryItem(name: key, value: value))
         }
         comps?.queryItems = items
-        guard let url = comps?.url else { return -1 }
+        guard let url = comps?.url else { return false }
 
-        // Fresh SAPISIDHASH per ping — the timestamp must be recent.
-        guard let authHeader = await YTCookieAuth.shared.sapisidHashAuthorization(),
-              let cookieHeader = await YTCookieAuth.shared.cookieHeader(for: url) else {
-            await YTCookieAuth.shared.setHistorySyncStatus(.needsSignIn)
-            return -1
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = usesPOST ? "POST" : "GET"
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Referer")
-        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
-        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        request.setValue(InnerTubeClients.WebSafari.userAgent, forHTTPHeaderField: "User-Agent")
-
+        guard let token = await trackingToken(for: sessionID) else { return false }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(InnerTubeClients.TV.playerUserAgent, forHTTPHeaderField: "User-Agent")
         do {
-            let response = try await YTCookieAuth.shared.sendAuthenticated(request, sessionID: sessionID)
-            let statusCode = response.http.statusCode
-            if !(200..<300).contains(statusCode) {
-                Self.watchtimeLogger.error("Tracking ping returned HTTP \(statusCode)")
-            }
-            return statusCode
-        } catch is CancellationError {
-            return -2
+            let (_, response) = try await session.data(for: request)
+            return (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch {
-            Self.watchtimeLogger.error("Tracking ping failed: \(String(describing: error), privacy: .public)")
-            return -3
+            return false
         }
     }
 }

@@ -73,7 +73,6 @@
 				Views/Player/PlayerRelatedTab.swift = (tvos, );
 				Views/Player/UpNextProposalViewController.swift = (tvos, );
 				Views/Player/UpNextSheet.swift = (ios, macos, );
-				Views/Profile/YTCookieSignInView.swift = (ios, macos, );
 				Views/Shorts/ShortDetailPlayerView.swift = (ios, );
 				Views/Shorts/ShortsAccessoryView.swift = (ios, );
 				Views/Shorts/ShortPlayerLayerUIView.swift = (ios, );

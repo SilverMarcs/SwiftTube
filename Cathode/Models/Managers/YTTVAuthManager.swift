@@ -25,6 +25,10 @@ public final class YTTVAuthManager {
 
     // MARK: - Observable state
 
+    /// Stable across access-token renewals. A queued playback report must
+    /// never follow the user into a different sign-in.
+    private(set) var sessionID = UUID()
+
     public internal(set) var isSignedIn: Bool = false
     public internal(set) var accountName: String?
     public internal(set) var accountAvatarURL: URL?
@@ -123,6 +127,7 @@ public final class YTTVAuthManager {
     }
 
     public func signOut() {
+        sessionID = UUID()
         pollTask?.cancel()
         pollTask = nil
         tokenRefreshTask?.cancel()
@@ -298,6 +303,7 @@ extension YTTVAuthManager {
 
         guard (200..<300).contains(statusCode) else { throw ITAuthError.tokenExchangeFailed }
 
+        sessionID = UUID()
         accessToken = json["access_token"] as? String
         if let r = json["refresh_token"] as? String { refreshToken = r }
         if let exp = json["expires_in"] as? TimeInterval {
@@ -310,6 +316,9 @@ extension YTTVAuthManager {
     }
 
     func refreshAccessToken(refreshToken: String, creds: YouTubeClientCredentials) async throws {
+        // Credential lookup and the refresh request can each outlive a sign-in.
+        guard self.refreshToken == refreshToken else { throw CancellationError() }
+        let requestingSession = sessionID
         var req = URLRequest(url: Self.tokenURL)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -321,6 +330,7 @@ extension YTTVAuthManager {
         ])
 
         let (data, response) = try await URLSession.shared.data(for: req)
+        guard sessionID == requestingSession else { throw CancellationError() }
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
 
         if (statusCode == 400 || statusCode == 401),

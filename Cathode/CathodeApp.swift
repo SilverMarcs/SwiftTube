@@ -31,14 +31,6 @@ struct CathodeApp: App {
     }
 
     private func coldLaunchLoad() async {
-        // Warm the cookie-auth singleton from this post-launch task rather than
-        // holding it as an App stored property. As a stored property it was
-        // built during App.init() — before the window/appearance existed — and
-        // its eager WKWebView pinned the macOS control accent to the system
-        // default, leaving sidebar icons system-blue instead of our accent.
-        // Touching it here primes the cookie store without that side effect.
-        Task { await YTCookieAuth.shared.validateAndRenew() }
-
         if ytAuth.isSignedIn {
             // Restore TV OAuth before loading Home shelves and library.
             if let token = try? await ytAuth.validAccessToken() {

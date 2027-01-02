@@ -8,8 +8,7 @@
 //   - History                            — InnerTube TV client (FEhistory browse)
 //   - Watch progress                     — `Video.watchProgress` in feed/history
 //                                          responses; updated server-side by the
-//                                          watchtime pings VideoManager fires
-//                                          (which use cookie auth for SAPISIDHASH).
+//                                          TV watchtime reports from VideoManager.
 //
 //  No local persistence. Legacy iCloud KV keys (`resumePositions_yt`,
 //  `historyVideos_yt`) are left untouched so a downgrade can still read them.
@@ -165,8 +164,7 @@ final class LibraryStore {
         channelsByTitle[channel.title] = channel
     }
 
-    /// Adopts channel links and avatars from feed items that carry them (WEB
-    /// Home) so TV items from the same creators can borrow them.
+    /// Share creator metadata between TV tiles when only some include it.
     func learnChannels(from videos: [Video]) {
         for video in videos {
             guard let id = video.channelId, !id.isEmpty, channelsById[id] == nil,

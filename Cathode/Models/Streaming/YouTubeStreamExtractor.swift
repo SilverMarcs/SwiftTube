@@ -106,6 +106,7 @@ actor YouTubeStreamExtractor {
     private static let logger = Logger(subsystem: "com.SilverMarcs.SwiftTube", category: "StreamExtraction")
 
     private let session: URLSession
+    private var bootstrapTask: Task<WatchBootstrap, Error>?
     private var cachedBootstrap: (bootstrap: WatchBootstrap, fetchedAt: Date)?
 
     init(session: URLSession = YouTubeMediaTransport.session) {
@@ -211,16 +212,22 @@ actor YouTubeStreamExtractor {
 
     /// The watch page is most of a resolve's latency, and its visitor data
     /// and STS are session-wide rather than per-video.
-    private func watchBootstrap(videoID: String) async throws -> WatchBootstrap {
+    func watchBootstrap(videoID: String) async throws -> WatchBootstrap {
         if let cachedBootstrap, Date().timeIntervalSince(cachedBootstrap.fetchedAt) < 30 * 60 {
             return cachedBootstrap.bootstrap
         }
-        let bootstrap = try await Self.fetchWatchBootstrap(videoID: videoID, session: session)
-        cachedBootstrap = (bootstrap, Date())
+        // Media extraction and TV history start together on a cold play.
+        if let bootstrapTask { return try await bootstrapTask.value }
+        let task = Task { try await Self.fetchWatchBootstrap(videoID: videoID, session: session) }
+        bootstrapTask = task
+        defer { if bootstrapTask == task { bootstrapTask = nil } }
+        let bootstrap = try await task.value
+        if bootstrapTask == task { cachedBootstrap = (bootstrap, Date()) }
         return bootstrap
     }
 
     func discardCachedBootstrap() {
+        bootstrapTask = nil
         cachedBootstrap = nil
     }
 

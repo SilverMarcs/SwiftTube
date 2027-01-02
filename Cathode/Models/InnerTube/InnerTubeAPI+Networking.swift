@@ -35,44 +35,6 @@ extension InnerTubeAPI {
         return try await sendJSON(request)
     }
 
-    /// Web client POST authenticated with a SAPISIDHASH header derived from
-    /// the user's YouTube session cookies. Used for endpoints that require an
-    /// account context but aren't reachable via the TV-OAuth path
-    /// (history, watchtime-bound /player). Throws `notAuthenticated` when the
-    /// user hasn't completed the cookie sign-in flow.
-    func postWebAuthenticated(endpoint: String, body: [String: Any]) async throws -> [String: Any] {
-        guard let authHeader = await YTCookieAuth.shared.sapisidHashAuthorization() else {
-            throw ITAPIError.notAuthenticated
-        }
-        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/\(endpoint)?key=\(apiKey)") else {
-            throw ITAPIError.invalidURL(endpoint)
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Referer")
-        request.setValue("https://www.youtube.com", forHTTPHeaderField: "X-Origin")
-        request.setValue(InnerTubeClients.Web.nameID, forHTTPHeaderField: "X-YouTube-Client-Name")
-        request.setValue(InnerTubeClients.Web.version, forHTTPHeaderField: "X-YouTube-Client-Version")
-        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
-        if let cookieHeader = await YTCookieAuth.shared.cookieHeader(for: url) {
-            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let response = try await YTCookieAuth.shared.sendAuthenticated(request)
-        let data = response.data
-        let statusCode = response.http.statusCode
-        guard (200..<300).contains(statusCode) else {
-            throw ITAPIError.httpError(statusCode)
-        }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ITAPIError.decodingError("Root JSON is not a dictionary")
-        }
-        return json
-    }
-
     /// Authenticated InnerTube endpoint — TVHTML5 client on youtubei.googleapis.com.
     /// Required for subscriptions, history, and playlists: the OAuth
     /// token issued by the TV device-code flow is matched to this client. The WEB client
@@ -112,7 +74,7 @@ extension InnerTubeAPI {
     }
 
     /// Sends `request` and returns the root JSON object; throws on a non-2xx status.
-    private func sendJSON(_ request: URLRequest) async throws -> [String: Any] {
+    func sendJSON(_ request: URLRequest) async throws -> [String: Any] {
         let data: Data
         let response: URLResponse
         do {

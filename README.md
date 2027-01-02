@@ -10,7 +10,7 @@ Simple SwiftUI Youtube client with Liquid Glass.
 ## Features
 - Add Channels to see their videos
 - Watch regular videos and shorts
-- Sync watch history and bookmarks over iCloud
+- Sync watch history, resume progress, and Watch Later with one YouTube sign-in
 
 ## Requirements
 - iOS/iPadOS/macOS/tvOS 26+

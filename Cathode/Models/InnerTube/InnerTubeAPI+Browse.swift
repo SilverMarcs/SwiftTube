@@ -31,9 +31,7 @@ extension InnerTubeAPI {
 
     // MARK: - History
 
-    /// Fetches the user's watch history (requires TV OAuth). Browse-style
-    /// `FEhistory` works with the TV client even though the same client's
-    /// /player endpoint is IP-blocked — the restriction is player-only.
+    /// Fetches history using the same TV account that reports watch progress.
     public func fetchHistory(continuationToken: String? = nil) async throws -> VideoGroup {
         var body = makeBody(client: tvClientContext, continuationToken: continuationToken)
         if continuationToken == nil {
