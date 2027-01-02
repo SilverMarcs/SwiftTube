@@ -7,15 +7,21 @@ struct YTTVSignInView: View {
     @State private var showSignOutConfirmation = false
 
     var body: some View {
-        Group {
-            if auth.isSignedIn {
-                signedInRow
-            } else {
-                signInButton
-
-                if let activation = auth.pendingActivation {
-                    pendingRow(activation)
-                }
+        if auth.isSignedIn {
+            signedInRow
+        } else if let activation = auth.pendingActivation {
+            pendingRow(activation)
+        } else if auth.isSigningIn {
+            HStack {
+                ProgressView("Getting a code…")
+                Spacer()
+                Button("Cancel", role: .cancel, action: auth.cancelSignIn)
+            }
+        } else {
+            Button("Sign in with YouTube", systemImage: "play.rectangle.fill", action: auth.beginSignIn)
+            if let error = auth.error {
+                Text(error.localizedDescription)
+                    .font(.callout)
             }
         }
     }
@@ -114,16 +120,5 @@ struct YTTVSignInView: View {
         #if os(tvOS)
         .foregroundStyle(.primary)
         #endif
-    }
-
-    // MARK: - Sign-in button
-
-    private var signInButton: some View {
-        Button {
-            Task { await auth.beginSignIn() }
-        } label: {
-            Label("Sign in with YouTube", systemImage: "play.rectangle.fill")
-        }
-        .disabled(auth.pendingActivation != nil)
     }
 }

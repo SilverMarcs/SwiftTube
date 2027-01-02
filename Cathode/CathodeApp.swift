@@ -13,7 +13,8 @@ struct CathodeApp: App {
     let store = LibraryStore.shared
     let ytAuth = YTTVAuthManager.shared
 
-    @State var selectedTab: TabSelection = .home
+    @AppStorage("hasEnteredCathode") private var hasEntered = false
+    @State private var selectedTab: TabSelection = .home
 
     var body: some Scene {
         #if os(macOS)
@@ -29,6 +30,36 @@ struct CathodeApp: App {
     private var sharedEnvironment: SharedEnvironment {
         SharedEnvironment(videoLoader: videoLoader, videoManager: videoManager, store: store, ytAuth: ytAuth)
     }
+
+    private var showsWelcome: Bool { !hasEntered && !ytAuth.isSignedIn }
+
+    @ViewBuilder
+    private var mainWindow: some View {
+        if showsWelcome {
+            WelcomeView(continueAsGuest: enterAsGuest)
+                .environment(ytAuth)
+        } else {
+            ContentView(selectedTab: $selectedTab)
+                .modifier(sharedEnvironment)
+                .onAppear { hasEntered = true }
+                .task { await coldLaunchLoad() }
+        }
+    }
+
+    private func enterAsGuest() {
+        ytAuth.cancelSignIn()
+        selectedTab = .search
+        hasEntered = true
+    }
+
+    #if !os(tvOS)
+    @CommandsBuilder
+    private var tabCommands: some Commands {
+        if !showsWelcome {
+            AppCommands(selectedTab: $selectedTab)
+        }
+    }
+    #endif
 
     private func coldLaunchLoad() async {
         if ytAuth.isSignedIn {
@@ -49,9 +80,7 @@ struct CathodeApp: App {
     #if os(macOS)
     private var macOSScene: some Scene {
         Window("Cathode", id: "main") {
-            ContentView(selectedTab: $selectedTab)
-                .modifier(sharedEnvironment)
-                .task { await coldLaunchLoad() }
+            mainWindow
                 // macOS never suspends the app, but googlevideo URLs expire on
                 // the server regardless (~6h) — a player left paused overnight
                 // is just as dead as on iOS. scenePhase stays .active while any
@@ -62,9 +91,7 @@ struct CathodeApp: App {
                     videoManager.restorePlaybackAfterActivation()
                 }
         }
-        .commands {
-            AppCommands(selectedTab: $selectedTab)
-        }
+        .commands { tabCommands }
     }
 
     private var macOSPlayerScene: some Scene {
@@ -80,9 +107,7 @@ struct CathodeApp: App {
     #if os(iOS)
     private var iOSScene: some Scene {
         WindowGroup {
-            ContentView(selectedTab: $selectedTab)
-                .modifier(sharedEnvironment)
-                .task { await coldLaunchLoad() }
+            mainWindow
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
                         videoManager.prepareForBackground()
@@ -93,18 +118,14 @@ struct CathodeApp: App {
                     }
                 }
         }
-        .commands {
-            AppCommands(selectedTab: $selectedTab)
-        }
+        .commands { tabCommands }
     }
     #endif
 
     #if os(tvOS)
     private var tvOSScene: some Scene {
         WindowGroup {
-            ContentView(selectedTab: $selectedTab)
-                .modifier(sharedEnvironment)
-                .task { await coldLaunchLoad() }
+            mainWindow
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
                         videoManager.prepareForBackground()
@@ -120,12 +141,16 @@ struct CathodeApp: App {
 
     private func handleTopShelfURL(_ url: URL) {
         guard let deepLink = TopShelfDeepLink.parse(url) else { return }
+        if showsWelcome { enterAsGuest() }
         videoManager.setVideo(Video(id: deepLink.itemID, title: "", channelTitle: ""),
                               autoPlay: deepLink.action == .play)
     }
     #endif
 
     init() {
+        if hasEntered && !ytAuth.isSignedIn {
+            _selectedTab = State(initialValue: .search)
+        }
         TipStore.start()
         AVPlayer.isObservationEnabled = true
 

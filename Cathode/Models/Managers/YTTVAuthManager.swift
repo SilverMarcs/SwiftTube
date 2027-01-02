@@ -51,13 +51,12 @@ public final class YTTVAuthManager {
     public internal(set) var accessToken: String?
     var refreshToken: String?
     var tokenExpiry: Date?
-    var pollTask: Task<Void, Never>?
+    private var signInTask: Task<Void, Never>?
+    var isSigningIn: Bool { signInTask != nil }
 
     var credentialsFetcher = YouTubeClientCredentialsFetcher()
     var scope = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content"
     private var tokenRefreshTask: Task<Void, Never>?
-
-    private var isSigningIn: Bool = false
 
     public let tokenManager: TokenManager
 
@@ -82,54 +81,46 @@ public final class YTTVAuthManager {
 
     // MARK: - Public API
 
-    /// Step 1 – request a device code and expose the user_code for display.
-    public func beginSignIn() async {
-        guard !isSigningIn else {
-            return
-        }
-        isSigningIn = true
-        defer { isSigningIn = false }
-        pollTask?.cancel()
+    /// One cancellable attempt owns both the initial request and polling.
+    public func beginSignIn() {
+        guard !isSigningIn, !isSignedIn else { return }
         error = nil
-        pendingActivation = nil
-
-        let creds = await credentialsFetcher.credentials()
-
-        do {
-            let deviceResponse = try await retryWithBackoff { [self] in
-                try await requestDeviceCode(creds: creds)
+        signInTask = Task {
+            do {
+                let creds = await credentialsFetcher.credentials()
+                try Task.checkCancellation()
+                let response = try await retryWithBackoff {
+                    try await self.requestDeviceCode(creds: creds)
+                }
+                try Task.checkCancellation()
+                let activation = ActivationInfo(
+                    userCode: response.userCode,
+                    verificationURL: URL(string: response.verificationURL) ?? URL(string: "https://youtube.com/activate")!,
+                    expiresAt: Date().addingTimeInterval(TimeInterval(response.expiresIn))
+                )
+                pendingActivation = activation
+                try await pollForToken(response, expiresAt: activation.expiresAt, creds: creds)
+                try? await fetchUserInfo()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = error
             }
-            let expiresAt = Date().addingTimeInterval(TimeInterval(deviceResponse.expiresIn))
-            let fallbackURL = URL(string: "https://yt.be/activate") ?? URL(string: "https://youtube.com/activate")!
-            let verURL = URL(string: deviceResponse.verificationURL) ?? fallbackURL
-
-            pendingActivation = ActivationInfo(
-                userCode: deviceResponse.userCode,
-                verificationURL: verURL,
-                expiresAt: expiresAt
-            )
-
-            let interval = max(TimeInterval(deviceResponse.interval), 5)
-            pollTask = Task { [weak self] in
-                await self?.pollForToken(deviceCode: deviceResponse.deviceCode,
-                                         interval: interval,
-                                         creds: creds)
-            }
-        } catch {
-            self.error = error
+            guard !Task.isCancelled else { return }
+            pendingActivation = nil
+            signInTask = nil
         }
     }
 
     public func cancelSignIn() {
-        pollTask?.cancel()
-        pollTask = nil
+        signInTask?.cancel()
+        signInTask = nil
         pendingActivation = nil
+        error = nil
     }
 
     public func signOut() {
         sessionID = UUID()
-        pollTask?.cancel()
-        pollTask = nil
+        cancelSignIn()
         tokenRefreshTask?.cancel()
         tokenRefreshTask = nil
         accessToken      = nil
@@ -138,7 +129,6 @@ public final class YTTVAuthManager {
         accountName      = nil
         accountAvatarURL = nil
         isSignedIn       = false
-        pendingActivation = nil
         clearKeychain()
         Task { await InnerTubeAPI.shared.setAuthToken(nil) }
     }
@@ -189,7 +179,7 @@ public enum ITAuthError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cancelled:              return "Sign-in was cancelled"
-        case .tokenExchangeFailed:    return "Failed to exchange code for tokens"
+        case .tokenExchangeFailed:    return "YouTube couldn’t complete sign-in. Please try again."
         case .notSignedIn:            return "You are not signed in"
         case .deviceCodeRequestFailed:return "Could not start sign-in. Check your internet connection."
         case .authorizationPending:   return "Waiting for authorisation…"
@@ -241,36 +231,27 @@ extension YTTVAuthManager {
         )
     }
 
-    func pollForToken(
-        deviceCode: String,
-        interval: TimeInterval,
+    private func pollForToken(
+        _ response: DeviceCodeResponse,
+        expiresAt: Date,
         creds: YouTubeClientCredentials
-    ) async {
-        while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-
+    ) async throws {
+        var interval = max(TimeInterval(response.interval), 5)
+        while expiresAt > Date() {
+            try await Task.sleep(for: .seconds(min(interval, max(0, expiresAt.timeIntervalSinceNow))))
+            guard expiresAt > Date() else { break }
             do {
-                try await exchangeDeviceCode(deviceCode: deviceCode, creds: creds)
-                try await fetchUserInfo()
-                pendingActivation = nil
-                pollTask = nil
+                try await exchangeDeviceCode(deviceCode: response.deviceCode, creds: creds)
                 return
             } catch ITAuthError.authorizationPending {
                 continue
             } catch ITAuthError.slowDown {
-                try? await Task.sleep(nanoseconds: UInt64(5 * 1_000_000_000))
-                continue
+                interval += 5
             } catch is URLError {
-                continue
-            } catch {
-                if isSignedIn { return }
-                self.error = error
-                pendingActivation = nil
-                pollTask = nil
-                return
+                try Task.checkCancellation()
             }
         }
+        throw ITAuthError.deviceCodeExpired
     }
 
     func exchangeDeviceCode(deviceCode: String, creds: YouTubeClientCredentials) async throws {
@@ -303,8 +284,12 @@ extension YTTVAuthManager {
 
         guard (200..<300).contains(statusCode) else { throw ITAuthError.tokenExchangeFailed }
 
+        try Task.checkCancellation()
+        guard let token = json["access_token"] as? String, !token.isEmpty else {
+            throw ITAuthError.tokenExchangeFailed
+        }
         sessionID = UUID()
-        accessToken = json["access_token"] as? String
+        accessToken = token
         if let r = json["refresh_token"] as? String { refreshToken = r }
         if let exp = json["expires_in"] as? TimeInterval {
             tokenExpiry = Date().addingTimeInterval(exp - 60)
@@ -361,6 +346,7 @@ extension YTTVAuthManager {
 extension YTTVAuthManager {
 
     public func fetchUserInfo() async throws {
+        let requestingSession = sessionID
         let token = try await validAccessToken()
         var req = URLRequest(url: Self.accountsListURL)
         req.httpMethod = "POST"
@@ -383,8 +369,9 @@ extension YTTVAuthManager {
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, _) = try await URLSession.shared.data(for: req)
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        guard let item = extractAccountItem(from: json) else { return }
+        guard !Task.isCancelled, sessionID == requestingSession, isSignedIn,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let item = extractAccountItem(from: json) else { return }
         if let nameDict = item["accountName"] as? [String: Any] {
             accountName = (nameDict["runs"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined()
                 ?? nameDict["simpleText"] as? String
