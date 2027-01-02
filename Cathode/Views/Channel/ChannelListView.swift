@@ -6,7 +6,7 @@ struct ChannelListView: View {
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
-        NavigationStack {
+        Group {
             List {
                 ForEach(library.subscribedChannels) { channel in
                     ChannelRowView(channel: channel)

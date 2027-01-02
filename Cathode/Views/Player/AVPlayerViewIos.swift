@@ -27,10 +27,21 @@ struct AVPlayerViewIos: View {
         }
         .overlay {
             if manager.isSetting {
-                UniversalProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.black)
-                    .environment(\.colorScheme, .dark)
+                ZStack(alignment: .bottom) {
+                    Color.black
+                    PlaybackToggleLabel(isPlaying: false)
+                        .font(.system(size: 40))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityHidden(true)
+                    Capsule()
+                        .fill(.white.opacity(0.35))
+                        .frame(height: 5)
+                        .modifier(PlaybackLoadingPulse(isLoading: true))
+                        .padding(20)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading video")
             }
         }
         .sheet(isPresented: $manager.showUpNext) {

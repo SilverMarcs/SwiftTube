@@ -42,6 +42,7 @@ struct CathodeApp: App {
             ContentView(selectedTab: $selectedTab)
                 .modifier(sharedEnvironment)
                 .onAppear { hasEntered = true }
+                .onChange(of: ytAuth.sessionID) { videoManager.stopRadioIfAccountChanged() }
                 .task { await coldLaunchLoad() }
         }
     }
@@ -96,9 +97,15 @@ struct CathodeApp: App {
 
     private var macOSPlayerScene: some Scene {
         Window("Media Player", id: "media-player") {
-            AVPlayerViewMac()
-                .modifier(sharedEnvironment)
-                .onDisappear { videoManager.playerDidDisappear() }
+            Group {
+                if let radio = videoManager.radio {
+                    MusicPlayerView(radio: radio)
+                } else {
+                    AVPlayerViewMac()
+                }
+            }
+            .modifier(sharedEnvironment)
+            .onDisappear { videoManager.playerDidDisappear() }
         }
         .restorationBehavior(.disabled)
     }

@@ -31,18 +31,7 @@ struct VideoShelf: View {
                 #endif
             }
         } header: {
-            #if os(tvOS)
-            Text(group.title ?? "Recommended")
-            #else
-            NavigationLink(value: group.id) {
-                HStack {
-                    Text(group.title ?? "Recommended")
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            #endif
+            ShelfTitle(title: group.title ?? "Recommended", destination: group.id)
         }
     }
 }

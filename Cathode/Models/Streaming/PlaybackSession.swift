@@ -27,6 +27,11 @@ struct PlaybackSession {
     }
 
     let id = UUID()
+    #if DEBUG
+    let log: VideoPlaybackLog? = VideoPlaybackLog()
+    #else
+    let log: VideoPlaybackLog? = nil
+    #endif
     let videoID: String
     private(set) var loadID = UUID()
     var phase: Phase

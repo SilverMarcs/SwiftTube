@@ -4,6 +4,12 @@ import Foundation
 
 extension InnerTubeAPI {
 
+    private func musicVideoType(_ endpoint: [String: Any]?) -> String? {
+        let config = endpoint?["watchEndpointMusicSupportedConfigs"] as? [String: Any]
+        let music = config?["watchEndpointMusicConfig"] as? [String: Any]
+        return music?["musicVideoType"] as? String ?? endpoint?["musicVideoType"] as? String
+    }
+
     // MARK: - Flat video group parser
 
     func parseVideoGroup(from json: [String: Any], title: String?) throws -> VideoGroup {
@@ -68,7 +74,9 @@ extension InnerTubeAPI {
                         continue
                     }
 
-                    if let renderer = dict["tileRenderer"] as? [String: Any] {
+                    if let short = dict["shortsLockupViewModel"] as? [String: Any] {
+                        if let video = parseShortsLockup(short) { videos.append(video) }
+                    } else if let renderer = dict["tileRenderer"] as? [String: Any] {
                         // TVHTML5 client (subs, history, home) — Android ItemWrapper.tileRenderer
                         if var v = parseTileRenderer(renderer) {
                             if v.publishedAt == nil { v.publishedAt = currentSectionDate }
@@ -96,7 +104,7 @@ extension InnerTubeAPI {
                             // Continuation token nested inside richItemRenderer
                             nextPageToken = token
                         } else {
-                            for value in content.values { stack.append(.node(value, depth + 1)) }
+                            stack.append(.node(content, depth + 1))
                         }
                     } else if let renderer = dict["compactVideoRenderer"] as? [String: Any] {
                         if let v = parseVideoRenderer(renderer) { videos.append(v) }
@@ -316,7 +324,8 @@ extension InnerTubeAPI {
             isLive: isLive,
             isShort: isShort,
             watchProgress: watchProgress,
-            badges: []
+            badges: [],
+            musicVideoType: musicVideoType(watchEndpoint)
         )
     }
 
@@ -403,8 +412,37 @@ extension InnerTubeAPI {
                 return nil
             }(),
             publishedAt: publishedAt,
-            isLive: false, isShort: isShort, badges: []
+            isLive: false, isShort: isShort, badges: [],
+            musicVideoType: musicVideoType(watchEndpoint)
         )
+    }
+
+    // WEB search shelves wrap Shorts in a dedicated lockup. The tap target
+    // identifies the playable item, whereas menu and inline preview IDs can differ.
+    private func parseShortsLockup(_ row: [String: Any]) -> Video? {
+        typealias Object = [String: Any]
+        let tap = row["onTap"] as? Object
+        let command = tap?["innertubeCommand"] as? Object
+        guard let reel = command?["reelWatchEndpoint"] as? Object,
+              let id = reel["videoId"] as? String, !id.isEmpty else { return nil }
+        let metadata = row["overlayMetadata"] as? Object
+        let text = metadata?["primaryText"] as? Object
+        let title = text?["content"] as? String ?? row["accessibilityText"] as? String ?? "Short"
+
+        let wrapper = row["thumbnailViewModel"] as? Object
+        let thumbnail = wrapper?["thumbnailViewModel"] as? Object ?? wrapper
+        let image = thumbnail?["image"] as? Object
+        let sources = image?["sources"] as? [Object] ?? []
+        let frame = sources.max { ($0["height"] as? Int ?? 0) < ($1["height"] as? Int ?? 0) }
+        let width = frame?["width"] as? Int ?? 0
+        let height = frame?["height"] as? Int ?? 0
+        var video = Video(id: id, title: title, channelTitle: "", channelId: reel["channelId"] as? String,
+                          isShort: true, hasPortraitThumbnail: width > 0 && height > width)
+        if let raw = frame?["url"] as? String, let url = normalizeThumbURL(raw),
+           url.scheme == "https", url.host?.hasSuffix(".ytimg.com") == true {
+            video.shortsThumbnailURL = url
+        }
+        return video
     }
 
     // MARK: – Shorts reelItemRenderer parser
@@ -533,7 +571,8 @@ extension InnerTubeAPI {
             isLive: isLive,
             isShort: isShort,
             watchProgress: watchProgress,
-            badges: badges
+            badges: badges,
+            musicVideoType: musicVideoType((r["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])
         )
     }
 

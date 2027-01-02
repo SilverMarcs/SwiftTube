@@ -42,6 +42,21 @@ nonisolated enum PlaybackSourceSelector {
         )
     }
 
+    static func musicAudio(from streams: [YouTubeStream], avoiding failedItag: Int?) -> [YouTubeStream] {
+        let audio = streams.filter {
+            adaptiveAudioItags.contains($0.itag) && $0.isNativelyPlayable && $0.includesAudio && !$0.includesVideo
+        }
+        guard let preferred = audio.max(by: audioPreferenceAscending) else { return [] }
+        // Try one rendition per bitrate without changing language or switching to a dub.
+        let track = audio.filter { $0.audioTrack?.id == preferred.audioTrack?.id }
+        return Dictionary(grouping: track, by: \.itag).values
+            .compactMap { $0.max(by: audioPreferenceAscending) }
+            .sorted {
+                if ($0.itag == failedItag) != ($1.itag == failedItag) { return $1.itag == failedItag }
+                return $0.bitrate < $1.bitrate
+            }
+    }
+
     static func progressive(from streams: [YouTubeStream]) -> YouTubeStream? {
         streams
             .filter({ progressiveItags.contains($0.itag) })

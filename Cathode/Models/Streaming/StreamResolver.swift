@@ -73,6 +73,7 @@ actor StreamResolver {
             }
         }
         if let progressive = PlaybackSourceSelector.progressive(from: extraction.streams) {
+            VideoPlaybackLog.current?.record("Progressive itag=\(progressive.itag) height=\(progressive.height ?? 0)")
             return .progressive(
                 url: progressive.url,
                 expiresAt: Self.expiry(of: progressive.url)
@@ -87,14 +88,17 @@ actor StreamResolver {
         Self.logger.info("Preparing adaptive height=\(selection.video.height ?? 0, privacy: .public)")
         // One pool for this playback: the index, preflight and segment requests
         // reuse warm googlevideo connections. The proxy owns it once registered.
+        VideoPlaybackLog.current?.record("Adaptive height=\(selection.video.height ?? 0) video=\(selection.video.bitrate)bps audio=\(selection.audio.bitrate)bps")
         let session = YouTubeMediaTransport.makePlaybackSession()
         do {
             async let videoInfo = selection.video.prepareForPlayback(using: session)
             async let audioInfo = selection.audio.prepareForPlayback(using: session)
             let playlists = try await HLSPlaylists(selection: selection, videoInfo: videoInfo, audioInfo: audioInfo)
+            VideoPlaybackLog.current?.record("Ranges ready, registering HLS")
             let lease = try await manifests.register(playlists, session: session)
             return .adaptive(lease: lease, expiresAt: Self.expiry(of: selection.video.url, selection.audio.url))
         } catch {
+            VideoPlaybackLog.current?.record("Adaptive preparation failed " + VideoPlaybackLog.code(error))
             session.invalidateAndCancel()
             throw error
         }

@@ -84,7 +84,7 @@ nonisolated enum FMP4Parser {
         var lastStatusCode: Int?
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
-            let (data, response) = try await session.data(for: req)
+            let (data, response) = try await VideoPlaybackLog.data("index #\(attempt + 1)", session: session, request: req)
             guard let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode)
             else {
@@ -134,7 +134,7 @@ nonisolated enum FMP4Parser {
                     // URL keeps failing, so one retry tells them apart.
                     for attempt in 0..<2 {
                         if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
-                        let (data, response) = try await session.data(for: request)
+                        let (data, response) = try await VideoPlaybackLog.data("probe @\(offset) #\(attempt + 1)", session: session, request: request)
                         let statusCode = (response as? HTTPURLResponse)?.statusCode
                         if statusCode == 206, !data.isEmpty { return }
                         if statusCode != 403 || attempt == 1 {

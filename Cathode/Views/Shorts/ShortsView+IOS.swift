@@ -36,6 +36,7 @@ struct ShortsView: View {
         .background(.black)
         .environment(\.colorScheme, .dark)
         .task {
+            videoManager.radio?.engine.setPlaying(false)
             videoManager.player?.pause()
             guard session.feed == nil else { return }
             if videoLoader.shortVideos.isEmpty {

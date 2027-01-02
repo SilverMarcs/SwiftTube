@@ -8,10 +8,11 @@ struct MiniPlayerRow<Artwork: View>: View {
     var isPlaying = false
     var isLoading = false
     var transitionNamespace: Namespace.ID?
+    let openDetails: () -> Void
     var togglePlayback: (() -> Void)?
     @ViewBuilder let artwork: Artwork
 
-    var body: some View {
+    private var metadata: some View {
         HStack {
             artwork
                 .modifier(MiniPlayerSourceModifier(namespace: transitionNamespace))
@@ -28,12 +29,19 @@ struct MiniPlayerRow<Artwork: View>: View {
                     .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+    }
+
+    var body: some View {
+        HStack {
+            Button(action: openDetails) { metadata }
+                .buttonStyle(.plain)
 
             if let togglePlayback {
                 Button(action: togglePlayback) {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .contentTransition(.symbolEffect(.replace))
+                    PlaybackToggleLabel(isPlaying: !isLoading && isPlaying)
                 }
                 .disabled(isLoading)
                 #if os(macOS)

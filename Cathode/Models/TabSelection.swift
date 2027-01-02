@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum TabSelection: String {
+    case music
     case home = "home"
     case shorts = "shorts"
     case library = "library"
@@ -16,14 +17,14 @@ enum TabSelection: String {
     //                                           with the grouped `sidebar*` sections below.
 
     /// Bottom tab bar (iPhone). Home leads; Search is the trailing `.search`-role tab.
-    static let tabBarTabs: [TabSelection] = [.home, .shorts, .channels, .library, .search]
+    static let tabBarTabs: [TabSelection] = [.home, .shorts, .music, .library, .search]
 
     /// Sidebar primary items (iPad / macOS / tvOS). Search pinned to the top.
     static let sidebarTabs: [TabSelection] = {
         #if os(tvOS)
-        [.search, .home, .settings]            // Shorts doesn't exist on tvOS
+        [.search, .home, .music, .settings]            // Shorts doesn't exist on tvOS
         #else
-        [.search, .home, .shorts, .settings]
+        [.search, .home, .shorts, .music, .settings]
         #endif
     }()
 
@@ -32,10 +33,11 @@ enum TabSelection: String {
     static let sidebarLibraryTabs: [TabSelection] = [.bookmark, .history]
 
     /// Menu-bar / keyboard-shortcut commands (macOS + iPad).
-    static let commandTabs: [TabSelection] = [.home, .shorts, .channels, .library, .search, .settings, .bookmark, .history]
+    static let commandTabs: [TabSelection] = [.home, .shorts, .music, .channels, .library, .search, .settings, .bookmark, .history]
 
     var title: String {
         switch self {
+        case .music: return "Music"
         case .home: return "Videos"
         case .shorts: return "Shorts"
         case .library: return "Library"
@@ -49,6 +51,7 @@ enum TabSelection: String {
 
     var systemImage: String {
         switch self {
+        case .music: return "headphones"
         case .home: return "video"
         case .shorts: return "play.rectangle.on.rectangle"
         case .library: return "rectangle.stack"
@@ -62,8 +65,9 @@ enum TabSelection: String {
 
     var shortcutKey: Character {
         switch self {
+        case .music: return "3"
         case .home: return "1"
-        case .shorts: return "3"
+        case .shorts: return "2"
         case .channels: return "4"
         case .library: return "5"
         case .search: return "f"
@@ -76,6 +80,7 @@ enum TabSelection: String {
     @ViewBuilder
     var tabView: some View {
         switch self {
+        case .music: MusicView()
         case .home: HomeView()
         case .shorts:
 #if os(tvOS)

@@ -16,25 +16,27 @@ public struct Video: Identifiable, Hashable, Codable, Sendable {
     public var publishedAt: Date?
     public var isLive: Bool
     public var isShort: Bool
-    /// True only when the API response explicitly provided a portrait thumbnail
-    /// (i.e. from reelItemRenderer). False for Shorts detected via other signals
+    /// True only when the API explicitly provided a portrait thumbnail.
+    /// False for Shorts detected via other signals
     /// (ustreamerConfig, reelWatchEndpoint, etc.) whose portrait thumbnail slot
     /// on YouTube's CDN returns a blank black image rather than a real thumb.
     public var hasPortraitThumbnail: Bool
+    public var shortsThumbnailURL: URL?
     public var watchProgress: Double?       // 0.0 – 1.0
     public var playlistId: String?
     public var badges: [String]
+    public var musicVideoType: String?
     // MARK: DeArrow overrides (applied from VideoPreloadCache after cache consume)
     public var deArrowTitle: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, channelTitle, channelId, channelAvatarURL, description, duration
-        case viewCount, publishedAt, isLive, isShort, hasPortraitThumbnail
-        case watchProgress, playlistId, badges
+        case viewCount, publishedAt, isLive, isShort, hasPortraitThumbnail, shortsThumbnailURL
+        case watchProgress, playlistId, badges, musicVideoType
         case deArrowTitle
     }
 
-    public init(
+    nonisolated public init(
         id: String,
         title: String,
         channelTitle: String,
@@ -49,7 +51,8 @@ public struct Video: Identifiable, Hashable, Codable, Sendable {
         hasPortraitThumbnail: Bool = false,
         watchProgress: Double? = nil,
         playlistId: String? = nil,
-        badges: [String] = []
+        badges: [String] = [],
+        musicVideoType: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -66,16 +69,17 @@ public struct Video: Identifiable, Hashable, Codable, Sendable {
         self.watchProgress = watchProgress
         self.playlistId = playlistId
         self.badges = badges
+        self.musicVideoType = musicVideoType
     }
 }
 
 // MARK: - Convenience helpers
 
 public extension Video {
-    /// Clean 16:9 (or 9:16 for Shorts with explicit portrait thumbnail) thumbnail URL
-    /// derived from the videoId. We never trust InnerTube's thumbnail field directly —
-    /// it often returns letterboxed 4:3 variants.
+    /// Search Shorts may have a custom portrait frame. Regular videos use
+    /// the clean 16:9 URL to avoid letterboxed 4:3 thumbnails.
     var thumbnailURL: URL? {
+        if isShort, let shortsThumbnailURL { return shortsThumbnailURL }
         let resolution: YouTubeThumbnailResolution =
             (isShort && hasPortraitThumbnail) ? .shortsPortrait : .hd720
         return YouTubeVideoThumbnail(videoID: id, resolution: resolution).url

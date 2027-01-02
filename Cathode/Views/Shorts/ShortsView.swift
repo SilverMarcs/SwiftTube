@@ -48,6 +48,7 @@ struct ShortsView: View {
             }
         }
         .task {
+            videoManager.radio?.engine.setPlaying(false)
             videoManager.player?.pause()
             if videoLoader.shortVideos.isEmpty {
                 await videoLoader.loadShorts()

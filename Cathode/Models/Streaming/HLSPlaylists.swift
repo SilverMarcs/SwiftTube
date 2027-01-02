@@ -12,6 +12,12 @@ nonisolated struct HLSPlaylists: Sendable {
 
     private(set) var resources: [String: Resource] = [:]
 
+    // Give AVPlayer the indexed audio timeline, just like the audio leg of a video.
+    init(audio: YouTubeStream, info: FMP4Info) {
+        resources["audio.m4a"] = .media(audio)
+        resources["master.m3u8"] = .playlist(Self.mediaPlaylist(filename: "audio.m4a", info: info))
+    }
+
     init(selection: PlaybackSourceSelector.AdaptiveSelection, videoInfo: FMP4Info, audioInfo: FMP4Info) {
         resources["video.mp4"] = .media(selection.video)
         resources["video.m3u8"] = .playlist(Self.mediaPlaylist(filename: "video.mp4", info: videoInfo))

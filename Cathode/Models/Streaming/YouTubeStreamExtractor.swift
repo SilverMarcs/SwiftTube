@@ -15,6 +15,7 @@ actor YouTubeStreamExtractor {
     private struct PlayerRequest: Encodable {
         let context: Context
         let videoId: String
+        let isAudioOnly: Bool?
         let contentCheckOk = true
         let racyCheckOk = true
         let playbackContext: PlaybackContext
@@ -73,6 +74,7 @@ actor YouTubeStreamExtractor {
                 let isDrc: Bool?
                 let drmFamilies: [String]?
                 let indexRange: ByteRange?
+                let approxDurationMs: String?
 
                 // Only the inclusive end offset is needed: ftyp, moov and sidx
                 // always start at byte 0.
@@ -113,11 +115,13 @@ actor YouTubeStreamExtractor {
         self.session = session
     }
 
-    func extract(videoID: String) async throws -> YouTubeStreamExtraction {
+    func extract(videoID: String, audioOnly: Bool = false) async throws -> YouTubeStreamExtraction {
         do {
             try Task.checkCancellation()
+            VideoPlaybackLog.current?.record("Request watch bootstrap")
             let bootstrap = try await watchBootstrap(videoID: videoID)
-            let response = try await Self.fetch(videoID: videoID, bootstrap: bootstrap, session: session)
+            VideoPlaybackLog.current?.record("Bootstrap ready")
+            let response = try await Self.fetch(videoID: videoID, audioOnly: audioOnly, bootstrap: bootstrap, session: session)
             try Task.checkCancellation()
             guard response.videoDetails?.videoId == nil || response.videoDetails?.videoId == videoID else {
                 throw StreamExtractionError.invalidResponse
@@ -125,6 +129,7 @@ actor YouTubeStreamExtractor {
             let streamingData = response.streamingData
             Self.logger.info("Player status=\(response.playabilityStatus?.status ?? "none", privacy: .public) formats=\((streamingData?.formats ?? []).count, privacy: .public) adaptive=\((streamingData?.adaptiveFormats ?? []).count, privacy: .public)")
             let formats = (streamingData?.formats ?? []) + (streamingData?.adaptiveFormats ?? [])
+            VideoPlaybackLog.current?.record("Player formats=\(formats.count) playable=\(response.playabilityStatus?.status == "OK")")
 
             // YouTube reuses audio itags for every language, including
             // auto-dubs and DRC variants. Keying by itag alone silently kept
@@ -165,6 +170,7 @@ actor YouTubeStreamExtractor {
 
     private static func fetch(
         videoID: String,
+        audioOnly: Bool,
         bootstrap: WatchBootstrap,
         session: URLSession
     ) async throws -> PlayerResponse {
@@ -182,6 +188,7 @@ actor YouTubeStreamExtractor {
         let payload = PlayerRequest(
             context: .init(client: context),
             videoId: videoID,
+            isAudioOnly: audioOnly ? true : nil,
             playbackContext: .init(contentPlaybackContext: .init(
                 signatureTimestamp: bootstrap.signatureTimestamp
             ))
@@ -198,7 +205,7 @@ actor YouTubeStreamExtractor {
         request.setValue(bootstrap.visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id")
         request.httpBody = try JSONEncoder().encode(payload)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await VideoPlaybackLog.data("player", session: session, request: request)
         guard let httpResponse = response as? HTTPURLResponse,
               (200..<300).contains(httpResponse.statusCode)
         else {
@@ -247,7 +254,7 @@ actor YouTubeStreamExtractor {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         request.setValue(bootstrapUserAgent, forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await VideoPlaybackLog.data("watch", session: session, request: request)
         guard let httpResponse = response as? HTTPURLResponse,
               (200..<300).contains(httpResponse.statusCode),
               let html = String(data: data, encoding: .utf8),
@@ -327,7 +334,8 @@ actor YouTubeStreamExtractor {
             isDRC: format.isDrc ?? false,
             // Index ends past the 1 MiB prefix (or absurd values) use the prefix path.
             metadataByteCount: format.indexRange?.end.flatMap { Int($0) }
-                .flatMap { (0..<1_048_576).contains($0) ? $0 + 1 : nil }
+                .flatMap { (0..<1_048_576).contains($0) ? $0 + 1 : nil },
+            durationSeconds: format.approxDurationMs.flatMap(Double.init).map { $0 / 1000 }
         )
     }
 

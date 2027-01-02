@@ -9,30 +9,29 @@ struct ShortsAccessoryView: View {
     let transitionNamespace: Namespace.ID
 
     var body: some View {
-        if let video = session.feed?.currentVideo {
+        if let feed = session.feed, let video = feed.currentVideo {
             let channel = library.channel(for: video)
             let channelName = channel?.title ?? video.channelTitle
 
-            Button {
-                session.isShowingDetail = true
-            } label: {
-                MiniPlayerRow(
-                    title: video.title.isEmpty ? "Short" : video.title,
-                    subtitle: channelName.isEmpty ? "Channel" : channelName,
-                    transitionNamespace: transitionNamespace
-                ) {
-                    CachedAsyncImage(url: video.channelAvatarURL ?? channel?.thumbnailURL, targetSize: 100) {
-                        Image(systemName: "person.crop.circle.fill")
-                            .resizable()
-                            .foregroundStyle(.secondary)
-                    }
-                    .scaledToFill()
-                    .frame(width: 34, height: 34)
-                    .clipShape(.circle)
-                    .accessibilityHidden(true)
+            MiniPlayerRow(
+                title: video.title.isEmpty ? "Short" : video.title,
+                subtitle: channelName.isEmpty ? "Channel" : channelName,
+                isPlaying: feed.isPlaying,
+                isLoading: !feed.isReady,
+                transitionNamespace: transitionNamespace,
+                openDetails: { session.isShowingDetail = true },
+                togglePlayback: feed.togglePlayback
+            ) {
+                CachedAsyncImage(url: video.channelAvatarURL ?? channel?.thumbnailURL, targetSize: 100) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .foregroundStyle(.secondary)
                 }
+                .scaledToFill()
+                .frame(width: 34, height: 34)
+                .clipShape(.circle)
+                .accessibilityHidden(true)
             }
-            .adaptiveCardButtonStyle()
             .task(id: video.channelId) {
                 guard let id = video.channelId, !id.isEmpty,
                       video.channelAvatarURL == nil else { return }

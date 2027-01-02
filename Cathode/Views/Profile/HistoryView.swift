@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HistoryView: View {
+    struct Route: Hashable {}
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
@@ -9,9 +10,7 @@ struct HistoryView: View {
                 CompactVideoCard(video: video)
             }
 
-            NavigationLink {
-                HistoryFullView()
-            } label: {
+            NavigationLink(value: Route()) {
                 Text("View full history")
                     .foregroundStyle(.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -21,7 +20,12 @@ struct HistoryView: View {
         } header: {
             Text("History")
         }
-        .task { await library.refreshHistory() }
+        .task {
+            await library.refreshHistory()
+            if library.history.count < 3 && library.canLoadMoreHistory {
+                await library.loadMoreHistory()
+            }
+        }
     }
 }
 
@@ -29,13 +33,16 @@ struct HistoryFullView: View {
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
-        // History is a single mixed stream; `VideoGridView` pulls Shorts into a
-        // rail on top and lists everything else. Both page the same `history`
-        // array via `onReachEnd`.
+        let videos = library.history
+        let tracks = library.musicHistory
         VideoGridView(
-            videos: library.history,
+            videos: videos,
+            musicItems: tracks,
+            musicRoute: .history,
+            hasMoreMusic: library.canLoadMoreHistory,
+            loadMoreShorts: library.canLoadMoreHistory ? { await library.loadMoreHistory() } : nil,
             onReachEnd: {
-                Task { await LibraryStore.shared.loadMoreHistory() }
+                Task { await library.loadMoreHistory() }
             },
             onRefresh: {
                 await library.refreshHistory()
@@ -45,6 +52,9 @@ struct HistoryFullView: View {
             emptySystemImage: "clock.arrow.circlepath",
             emptyDescription: "Videos you watch appear here."
         )
+        .navigationDestination(for: MusicShelfRoute.self) { route in
+            MusicShelfGrid(route: route)
+        }
         .platformTopBar("History") {
             RefreshButton { await library.refreshHistory() }
         }
@@ -52,9 +62,9 @@ struct HistoryFullView: View {
         .task { await library.refreshHistory() }
         // A shorts-heavy first page can leave the vertical list empty. Keep paging
         // until non-Shorts surface (or the stream ends) so the grid fills too.
-        .task(id: library.history.count) {
-            if !library.history.contains(where: { !$0.isShort }) && library.canLoadMoreHistory {
-                await LibraryStore.shared.loadMoreHistory()
+        .task(id: library.historyNextPageToken) {
+            if !videos.contains(where: { !$0.isShort }) && library.canLoadMoreHistory {
+                await library.loadMoreHistory()
             }
         }
     }

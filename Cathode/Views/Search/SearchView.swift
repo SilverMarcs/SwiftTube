@@ -1,17 +1,26 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var searchFromMusic = false
+}
+
 struct SearchView: View {
+    @Environment(\.searchFromMusic) private var searchFromMusic
     @Environment(LibraryStore.self) private var library
 
+    @State private var songs: [MusicItem] = []
+    @State private var requestID = UUID()
+    @State private var failed = false
+
     @State private var searchScope: SearchScope = .video
-    @State var searchText: String = ""
+    @State private var searchText: String = ""
 
     @State private var displayedVideos: [Video] = []
     @State private var displayedChannels: [Channel] = []
     @State private var displayedBookmarks: [Video] = []
     @State private var displayedHistory: [Video] = []
     @State private var nextPageToken: String?
-    /// The last remote (video/channel) query that finished successfully, so
+    /// The last remote query that finished successfully, so
     /// reappearing (back from a channel, tab switch) keeps its results.
     @State private var lastCompletedQuery: SearchQuery?
 
@@ -29,7 +38,7 @@ struct SearchView: View {
 
     private var currentResultsEmpty: Bool {
         switch searchScope {
-        case .video:    return displayedVideos.isEmpty
+        case .video:      return displayedVideos.isEmpty && songs.isEmpty
         case .channel:  return displayedChannels.isEmpty
         case .bookmark: return displayedBookmarks.isEmpty
         case .history:  return displayedHistory.isEmpty
@@ -37,6 +46,7 @@ struct SearchView: View {
     }
 
     private func clearResults() {
+        songs = []
         displayedVideos = []
         displayedChannels = []
         displayedBookmarks = []
@@ -49,15 +59,21 @@ struct SearchView: View {
     var body: some View {
         Group {
             switch searchScope {
-            case .video:    videoContent
+            case .video:      videoContent
             case .channel:  channelContent
             case .bookmark: bookmarkContent
             case .history:  historyContent
             }
         }
+        .navigationDestination(for: MusicShelfRoute.self) { route in
+            MusicShelfGrid(route: route, songs: songs)
+        }
+        .onChange(of: searchFromMusic, initial: true) {
+            if searchFromMusic { searchScope = .video }
+        }
         .navigationTitle("Search")
         .platformNavigationToolbar()
-        .searchable(text: $searchText, placement: placement, prompt: "Search…")
+        .searchable(text: $searchText, placement: placement, prompt: searchScope == .video ? "Videos and songs" : "Search…")
         #if !os(tvOS)
         .searchFocused($isSearchFocused)
         #endif
@@ -73,12 +89,16 @@ struct SearchView: View {
         .task(id: searchQuery) {
             let isRemoteScope = searchScope == .video || searchScope == .channel
             if isRemoteScope, searchQuery == lastCompletedQuery, !currentResultsEmpty { return }
+            requestID = UUID()
+            failed = false
+            isLoading = isRemoteScope && !query.isEmpty
+            isLoadingMore = false
             lastCompletedQuery = nil
             clearResults()
             guard !query.isEmpty else { return }
             // Debounce only network scopes; Bookmarks/History filter locally.
             if isRemoteScope {
-                try? await Task.sleep(for: .milliseconds(600))
+                try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
             }
             await performSearch()
@@ -88,18 +108,22 @@ struct SearchView: View {
     // MARK: - Scope Content Views
 
     private var videoContent: some View {
-        scopeContent(results: displayedVideos) {
+        scopeContent(empty: currentResultsEmpty) {
             VideoGridView(
                 videos: displayedVideos,
                 isGuestAllowed: true,
+                musicItems: songs,
+                musicRoute: .songs,
+                loadMoreShorts: nextPageToken == nil ? nil : { await loadMore() },
                 onReachEnd: { Task { await loadMore() } },
                 onRefresh: { await performSearch() }
             )
+            .contentMargins(.top, 14, for: .scrollContent)
         }
     }
 
     private var channelContent: some View {
-        scopeContent(results: displayedChannels) {
+        scopeContent(empty: displayedChannels.isEmpty) {
             List {
                 ForEach(displayedChannels) { channel in
                     ChannelRowView(channel: channel)
@@ -109,30 +133,36 @@ struct SearchView: View {
     }
 
     private var bookmarkContent: some View {
-        scopeContent(results: displayedBookmarks) {
+        scopeContent(empty: displayedBookmarks.isEmpty) {
             VideoGridView(videos: displayedBookmarks)
         }
     }
 
     private var historyContent: some View {
-        scopeContent(results: displayedHistory) {
+        scopeContent(empty: displayedHistory.isEmpty) {
             VideoGridView(videos: displayedHistory)
         }
     }
 
     @ViewBuilder
-    private func scopeContent<Results, Content: View>(
-        results: [Results],
+    private func scopeContent<Content: View>(
+        empty: Bool,
         @ViewBuilder content: () -> Content
     ) -> some View {
         if isLoading {
             UniversalProgressView()
-        } else if results.isEmpty {
+        } else if failed && empty {
+            ContentUnavailableView {
+                Label("Couldn’t Load Results", systemImage: "wifi.exclamationmark")
+            } actions: {
+                Button("Retry") { Task { await performSearch() } }
+            }
+        } else if empty {
             if query.isEmpty {
                 ContentUnavailableView(
-                    "Search \(searchScope.rawValue)",
+                    searchScope == .video ? "Search" : "Search \(searchScope.rawValue)",
                     systemImage: "magnifyingglass",
-                    description: Text("Type to search \(searchScope.rawValue.lowercased()).")
+                    description: Text(searchScope == .video ? "Find videos and songs." : "Type to search \(searchScope.rawValue.lowercased()).")
                 )
             } else {
                 ContentUnavailableView.search(text: query)
@@ -147,25 +177,26 @@ struct SearchView: View {
     private func performSearch() async {
         guard !query.isEmpty else { return }
         let requested = searchQuery
-        isLoading = true
-        defer { isLoading = false }
-        switch searchScope {
+        let id = UUID()
+        requestID = id
+        failed = false
+        isLoadingMore = false
+        isLoading = currentResultsEmpty
+        defer { if requestID == id { isLoading = false } }
+        switch requested.scope {
         case .video:
-            do {
-                let group = try await InnerTubeAPI.shared.search(query: query)
-                displayedVideos = group.videos.filter { !isChannelEntry($0) }
-                nextPageToken = group.nextPageToken
-                if !Task.isCancelled { lastCompletedQuery = requested }
-            } catch {
-                print("SearchView video: \(error.localizedDescription)")
-            }
+            async let videoRequest = loadVideos(requested, id: id)
+            async let musicRequest = loadSongs(requested, id: id)
+            let (videosLoaded, songsLoaded) = await (videoRequest, musicRequest)
+            guard !Task.isCancelled, id == requestID, requested == searchQuery else { return }
+            failed = !videosLoaded || !songsLoaded
+            if !failed { lastCompletedQuery = requested }
         case .channel:
-            do {
-                displayedChannels = try await InnerTubeAPI.shared.searchChannels(query: query)
-                if !Task.isCancelled { lastCompletedQuery = requested }
-            } catch {
-                print("SearchView channel: \(error.localizedDescription)")
-            }
+            let channels = try? await InnerTubeAPI.shared.searchChannels(query: requested.text)
+            guard !Task.isCancelled, id == requestID, requested == searchQuery else { return }
+            displayedChannels = channels ?? []
+            failed = channels == nil
+            if !failed { lastCompletedQuery = requested }
         case .bookmark:
             displayedBookmarks = library.watchLater.filter { matchesQuery($0) }
         case .history:
@@ -173,22 +204,60 @@ struct SearchView: View {
         }
     }
 
+    // Publish each section independently so a slow service cannot hold up the other.
+    private func loadVideos(_ request: SearchQuery, id: UUID) async -> Bool {
+        guard let group = try? await InnerTubeAPI.shared.search(query: request.text),
+              !Task.isCancelled, id == requestID, request == searchQuery else { return false }
+        displayedVideos = mergedResults([], with: group.videos)
+        nextPageToken = group.nextPageToken
+        if !displayedVideos.isEmpty { isLoading = false }
+        return true
+    }
+
+    private func loadSongs(_ request: SearchQuery, id: UUID) async -> Bool {
+        guard let matches = try? await YouTubeMusicAPI.shared.search(request.text),
+              !Task.isCancelled, id == requestID, request == searchQuery else { return false }
+        var seen = Set<String>()
+        songs = matches.filter { seen.insert($0.id).inserted }
+        if !songs.isEmpty { isLoading = false }
+        return true
+    }
+
     private func loadMore() async {
         guard let token = nextPageToken, !isLoadingMore, !query.isEmpty else { return }
+        let id = requestID
         isLoadingMore = true
-        defer { isLoadingMore = false }
+        defer { if id == requestID { isLoadingMore = false } }
         do {
             let group = try await InnerTubeAPI.shared.search(
                 query: query,
                 continuationToken: token
             )
-            let existing = Set(displayedVideos.map(\.id))
-            let newVideos = group.videos.filter { !isChannelEntry($0) && !existing.contains($0.id) }
-            displayedVideos.append(contentsOf: newVideos)
-            nextPageToken = group.nextPageToken
+            guard id == requestID, token == nextPageToken else { return }
+            displayedVideos = mergedResults(displayedVideos, with: group.videos)
+            nextPageToken = group.nextPageToken == token ? nil : group.nextPageToken
         } catch {
             print("SearchView loadMore: \(error.localizedDescription)")
         }
+    }
+
+    // YouTube can repeat a Short in the regular results or on another page.
+    private func mergedResults(_ existing: [Video], with page: [Video]) -> [Video] {
+        var results = existing
+        var indices = Dictionary(uniqueKeysWithValues: existing.indices.map { (existing[$0].id, $0) })
+        for video in page where !isChannelEntry(video) {
+            if let index = indices[video.id] {
+                if video.isShort {
+                    results[index].isShort = true
+                    if video.hasPortraitThumbnail { results[index].hasPortraitThumbnail = true }
+                    if let url = video.shortsThumbnailURL { results[index].shortsThumbnailURL = url }
+                }
+            } else {
+                indices[video.id] = results.count
+                results.append(video)
+            }
+        }
+        return results
     }
 
     private func matchesQuery(_ video: Video) -> Bool {

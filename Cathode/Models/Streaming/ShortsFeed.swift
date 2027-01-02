@@ -12,6 +12,18 @@ final class ShortsFeed: SMVVideoFeed {
     private var activePlayback = ShortPlaybackModel()
     /// The player rendering the current Short, shared with its detail view.
     private(set) var currentPlayer: AVPlayer?
+    private(set) var isPlaying = false
+    private(set) var isReady = false
+    @ObservationIgnored private var playbackObservation: NSKeyValueObservation?
+
+    func togglePlayback() {
+        guard isReady, let player = currentPlayer else { return }
+        if player.timeControlStatus == .paused {
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
 
     @ObservationIgnored private let watchtime = WatchtimeReporter()
     @ObservationIgnored private weak var observedPlayer: AVPlayer?
@@ -91,6 +103,13 @@ final class ShortsFeed: SMVVideoFeed {
 
         observedPlayer = player
         currentPlayer = player
+        // The feed gestures and scrubber also control this player.
+        playbackObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            Task { @MainActor [weak self, weak player] in
+                guard let self, let player, self.currentPlayer === player else { return }
+                self.isPlaying = player.timeControlStatus != .paused
+            }
+        }
         watchtime.begin(for: video)
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main
@@ -105,17 +124,21 @@ final class ShortsFeed: SMVVideoFeed {
 
         statusObservation = player.currentItem?.observe(\.status, options: [.initial, .new]) {
             [weak self, weak player, weak playback] item, _ in
-            guard item.status == .failed else { return }
-            let message = item.error?.localizedDescription ?? "The video stopped playing unexpectedly."
             Task { @MainActor in
                 guard let self, let player, self.observedPlayer === player,
                       self.activeVideo?.id == id else { return }
+                self.isReady = item.status == .readyToPlay
+                guard item.status == .failed else { return }
+                let message = item.error?.localizedDescription ?? "The video stopped playing unexpectedly."
                 await playback?.playerFailed(message, source: source, videoID: id)
             }
         }
     }
 
     private func stopObservingPlayer() {
+        playbackObservation = nil
+        isPlaying = false
+        isReady = false
         statusObservation?.invalidate()
         statusObservation = nil
         if let timeObserver {

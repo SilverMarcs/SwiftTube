@@ -24,7 +24,45 @@ final class LibraryStore {
 
     private(set) var subscribedChannels: [Channel] = []
     private(set) var watchLater: [Video] = []
-    private(set) var history: [Video] = []
+    private(set) var allHistory: [Video] = []
+    private var musicSessionID: UUID?
+    private var playedMusic: [String: MusicItem] = [:]
+
+    // TV history can omit the music type. Supplement it only with tracks that
+    // actually played in this sign-in session, never the rest of the radio queue.
+    func musicDidPlay(_ track: MusicItem) {
+        let auth = YTTVAuthManager.shared
+        guard auth.isSignedIn else { return }
+        if musicSessionID != auth.sessionID {
+            musicSessionID = auth.sessionID
+            playedMusic.removeAll()
+        }
+        if playedMusic[track.id] == nil { playedMusic[track.id] = track }
+    }
+
+    private func historyTrack(_ video: Video) -> MusicItem? {
+        guard !video.isShort else { return nil }
+        if musicSessionID == YTTVAuthManager.shared.sessionID, let track = playedMusic[video.id] {
+            return track
+        }
+        switch video.musicVideoType {
+        case "MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC":
+            return MusicItem(id: video.id, title: video.title, artist: video.channelTitle, artwork: nil)
+        default:
+            return nil
+        }
+    }
+
+    var history: [Video] { allHistory.filter { historyTrack($0) == nil } }
+
+    var musicHistory: [MusicItem] {
+        var seen = Set<String>()
+        return allHistory.compactMap { video in
+            guard seen.insert(video.id).inserted else { return nil }
+            return historyTrack(video)
+        }
+    }
+
     private(set) var watchLaterState: ContentLoadState = .loading
     private(set) var historyState: ContentLoadState = .loading
 
@@ -38,7 +76,7 @@ final class LibraryStore {
     private var channelLoads: [String: Task<Void, Never>] = [:]
 
     private var watchLaterNextPageToken: String?
-    private var historyNextPageToken: String?
+    private(set) var historyNextPageToken: String?
     private var isLoadingMoreWatchLater = false
     private var isLoadingMoreHistory = false
 
@@ -119,7 +157,7 @@ final class LibraryStore {
         let task = Task {
             do {
                 let group = try await InnerTubeAPI.shared.fetchHistory(continuationToken: nil)
-                self.history = group.videos
+                self.allHistory = group.videos
                 self.historyNextPageToken = group.nextPageToken
                 self.historyState = .loaded
             } catch {
@@ -216,15 +254,23 @@ final class LibraryStore {
     /// Whether the history stream has another page to fetch.
     var canLoadMoreHistory: Bool { historyNextPageToken != nil }
 
-    func loadMoreHistory() async {
+    func loadMoreHistory(forMusic: Bool = false) async {
         guard let token = historyNextPageToken, !isLoadingMoreHistory else { return }
         isLoadingMoreHistory = true
         defer { isLoadingMoreHistory = false }
         do {
-            let group = try await InnerTubeAPI.shared.fetchHistory(continuationToken: token)
-            let existing = Set(history.map(\.id))
-            history.append(contentsOf: group.videos.filter { !existing.contains($0.id) })
-            historyNextPageToken = group.nextPageToken
+            var existing = Set(allHistory.map(\.id))
+            var seenTokens = Set<String>()
+            var next: String? = token
+            let initialCount = history.count
+            while let page = next, seenTokens.insert(page).inserted {
+                let group = try await InnerTubeAPI.shared.fetchHistory(continuationToken: page)
+                guard historyNextPageToken == page else { return }
+                allHistory.append(contentsOf: group.videos.filter { existing.insert($0.id).inserted })
+                next = group.nextPageToken.flatMap { seenTokens.contains($0) ? nil : $0 }
+                historyNextPageToken = next
+                if forMusic || history.count > initialCount { break }
+            }
         } catch {
             print("loadMoreHistory: \(error)")
         }

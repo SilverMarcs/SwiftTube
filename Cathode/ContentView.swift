@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(VideoManager.self) var manager
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @State private var searchFromMusic = false
     @Binding var selectedTab: TabSelection
 
     @Namespace private var animation
@@ -16,7 +17,7 @@ struct ContentView: View {
 
     #if os(iOS)
     private var showsAccessory: Bool {
-        selectedTab == .shorts ? shorts.feed?.currentVideo != nil : manager.currentVideo != nil
+        selectedTab == .shorts ? shorts.feed?.currentVideo != nil : manager.miniPlayerVideo != nil
     }
     #endif
 
@@ -73,16 +74,16 @@ struct ContentView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .onChange(of: selectedTab) { previous, next in
+            if next == .search { searchFromMusic = previous == .music }
+        }
+        .environment(\.searchFromMusic, searchFromMusic)
         #if !os(tvOS)
         .tabViewSearchActivation(.searchTabSelection)
         #endif
         #if os(macOS)
         .tabViewSidebarBottomBar {
-            if let video = manager.currentVideo {
-                PlayVideoButton(video: video) {
-                    MiniPlayerAccessoryView()
-                }
-            }
+            MiniPlayerAccessoryView()
         }
         #elseif os(tvOS)
         .environment(\.requestVideoPresentation) {
@@ -91,7 +92,11 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $manager.isExpanded, onDismiss: {
             manager.playerDidDisappear()
         }) {
-            AVPlayerViewTvos()
+            if let radio = manager.radio {
+                MusicPlayerView(radio: radio)
+            } else {
+                AVPlayerViewTvos()
+            }
         }
         #else
         .environment(\.requestVideoPresentation) {
@@ -101,23 +106,24 @@ struct ContentView: View {
         .tabViewBottomAccessory(isEnabled: showsAccessory) {
             if selectedTab == .shorts {
                 ShortsAccessoryView(transitionNamespace: animation)
-            } else if let video = manager.currentVideo {
-                PlayVideoButton(video: video) {
-                    MiniPlayerAccessoryView(transitionNamespace: animation)
-                }
+            } else {
+                MiniPlayerAccessoryView(transitionNamespace: animation)
             }
         }
         .fullScreenCover(isPresented: $shorts.isShowingDetail) {
             if let feed = shorts.feed, let video = feed.currentVideo {
                 VideoDetailView(video: video) {
-                    ShortDetailPlayerView(player: feed.currentPlayer)
+                    ShortDetailPlayerView(feed: feed)
                 }
                 .navigationTransition(.zoom(sourceID: "MINIPLAYER", in: animation))
             }
         }
         .environment(shorts)
         .fullScreenCover(isPresented: $manager.isExpanded, onDismiss: manager.playerDidDisappear) {
-            if let video = manager.currentVideo {
+            if let radio = manager.radio {
+                MusicPlayerView(radio: radio)
+                    .navigationTransition(.zoom(sourceID: "MINIPLAYER", in: animation))
+            } else if let video = manager.currentVideo {
                 VideoDetailView(video: video) {
                     AVPlayerViewIos()
                 }

@@ -24,9 +24,20 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         var timeoutTask: Task<Void, Never>?
     }
 
+    private typealias Media = (data: Data, contentType: String)
+
     private struct Registration: Sendable {
         let playlists: HLSPlaylists
+        let log: VideoPlaybackLog?
         var session: URLSession
+        // Scoped to a single signed presentation. Different audio tracks can
+        // share an itag and byte offsets, so include the resource name.
+        var downloads: [String: Task<Media, Error>] = [:]
+
+        func cancelTransfers() {
+            for download in downloads.values { download.cancel() }
+            session.invalidateAndCancel()
+        }
         // AVPlayer requests the complete WebVTT file again on seeks.
         // Keep only the last selected track for the lifetime of this lease.
         var lastSubtitle: (url: URL, data: Data)?
@@ -56,8 +67,9 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         guard port != 0 else { return nil }
 
         guard let url = URL(string: "http://127.0.0.1:\(port)\(basePath)/master.m3u8") else { return nil }
+        let log = VideoPlaybackLog.current
         queue.sync {
-            registrations[basePath] = Registration(playlists: playlists, session: session)
+            registrations[basePath] = Registration(playlists: playlists, log: log, session: session)
         }
         return HLSManifestLease(url: url) { [weak self] in
             self?.removeRegistration(at: basePath)
@@ -66,7 +78,7 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
 
     private func removeRegistration(at basePath: String) {
         queue.async { [weak self] in
-            self?.registrations.removeValue(forKey: basePath)?.session.invalidateAndCancel()
+            self?.registrations.removeValue(forKey: basePath)?.cancelTransfers()
         }
     }
 
@@ -171,7 +183,8 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
     /// registered path or manifest URL.
     private func refreshRegistrationTransports() {
         for path in registrations.keys {
-            registrations[path]?.session.invalidateAndCancel()
+            registrations[path]?.cancelTransfers()
+            registrations[path]?.downloads.removeAll()
             registrations[path]?.session = YouTubeMediaTransport.makePlaybackSession()
         }
     }
@@ -232,7 +245,7 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
                 sendResponse(conn, status: "400 Bad Request", contentType: nil, body: Data())
                 return
             }
-            proxyMedia(conn, source: source, session: session, range: range)
+            proxyMedia(conn, source: source, range: range, basePath: basePath, resource: path.lastPathComponent)
         case .subtitle(let url):
             if let cached = registration.lastSubtitle, cached.url == url {
                 sendResponse(conn, status: "200 OK", contentType: "text/vtt", body: cached.data)
@@ -279,7 +292,7 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
         }
     }
 
-    private static func mediaRange(from components: URLComponents) -> String? {
+    private static func mediaRange(from components: URLComponents) -> Range<Int64>? {
         let queryItems = components.queryItems ?? []
         guard let startValue = queryItems.first(where: { $0.name == "start" })?.value,
               let lengthValue = queryItems.first(where: { $0.name == "length" })?.value,
@@ -289,88 +302,116 @@ nonisolated final class HLSProxyServer: @unchecked Sendable {
               length > 0,
               start <= Int64.max - length
         else { return nil }
-        return "bytes=\(start)-\(start + length - 1)"
+        return start..<(start + length)
     }
 
+    // AVPlayer can open a new connection for the same segment while its
+    // previous request is outstanding. Fan out the result to all callers.
     private func proxyMedia(
-        _ conn: NWConnection,
-        source: YouTubeStream,
-        session: URLSession,
-        range: String
+        _ conn: NWConnection, source: YouTubeStream, range: Range<Int64>,
+        basePath: String, resource: String
     ) {
-        Task { [weak self] in
-            guard let self else {
-                conn.cancel()
-                return
+        guard let registration = registrations[basePath] else { conn.cancel(); return }
+        let key = "\(resource)@\(range.lowerBound)-\(range.upperBound - 1)"
+        let download: Task<Media, Error>
+        if let existing = registration.downloads[key] {
+            registration.log?.record("Joined \(key)")
+            download = existing
+        } else {
+            let session = registration.session
+            let log = registration.log
+            download = Task {
+                try await VideoPlaybackLog.$current.withValue(log) {
+                    try await Self.fetchMedia(source: source, session: session, range: range)
+                }
             }
-
-            do {
-                let (data, contentType) = try await fetchMedia(source: source, session: session, range: range)
-                sendResponse(
-                    conn,
-                    status: "200 OK",
-                    contentType: contentType,
-                    body: data
-                )
-            } catch {
-                print("HLS media proxy failed after retries for \(range): \(error)")
-                sendResponse(
-                    conn,
-                    status: "502 Bad Gateway",
-                    contentType: nil,
-                    body: Data()
-                )
+            registrations[basePath]?.downloads[key] = download
+        }
+        Task { [weak self] in
+            let result = await download.result
+            guard let self else { conn.cancel(); return }
+            self.queue.async {
+                // A listener restart or a later seek may have replaced this task.
+                if self.registrations[basePath]?.downloads[key] == download {
+                    self.registrations[basePath]?.downloads[key] = nil
+                }
+                switch result {
+                case .success(let media):
+                    self.sendResponse(conn, status: "200 OK", contentType: media.contentType, body: media.data)
+                case .failure:
+                    self.sendResponse(conn, status: "502 Bad Gateway", contentType: nil, body: Data())
+                }
             }
         }
     }
 
-    private func fetchMedia(
-        source: YouTubeStream,
-        session: URLSession,
-        range: String
-    ) async throws -> (Data, String) {
-        var lastError: Error = MediaProxyError.invalidResponse
-
-        for attempt in 0..<Self.maximumMediaAttempts {
-            do {
-                var request = URLRequest(url: source.url)
-                request.httpShouldHandleCookies = false
-                request.setValue(range, forHTTPHeaderField: "Range")
-                request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-                for (header, value) in source.requestHeaders {
-                    request.setValue(value, forHTTPHeaderField: header)
-                }
-
-                let transport = attempt == 0
-                    ? session
-                    : YouTubeMediaTransport.makePlaybackSession()
-                defer {
-                    if attempt > 0 {
-                        transport.invalidateAndCancel()
-                    }
-                }
-                let (data, response) = try await transport.data(for: request)
-                guard let http = response as? HTTPURLResponse else {
-                    throw MediaProxyError.invalidResponse
-                }
-                guard http.statusCode == 206 else {
-                    throw MediaProxyError.rejected(http.statusCode)
-                }
-                return (
-                    data,
-                    http.value(forHTTPHeaderField: "Content-Type") ?? "video/mp4"
-                )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-                if attempt + 1 < Self.maximumMediaAttempts {
-                    try await Task.sleep(for: .milliseconds(150 * (attempt + 1)))
+    // Give the warm transport a head start. If a video segment is still
+    // outstanding, try one independent connection and keep the first complete
+    // response. A failed backup must never cancel a healthy primary.
+    private static func fetchMedia(
+        source: YouTubeStream, session: URLSession, range: Range<Int64>
+    ) async throws -> Media {
+        try await withThrowingTaskGroup(of: Media?.self) { group in
+            defer { group.cancelAll() }
+            var attempts = 1
+            var active = 1
+            group.addTask { try await fetchRange(source, session: session, range: range, attempt: 1) }
+            if source.includesVideo {
+                group.addTask {
+                    try await Task.sleep(for: .milliseconds(2500))
+                    return nil
                 }
             }
+            while let result = await group.nextResult() {
+                try Task.checkCancellation()
+                switch result {
+                case .success(.some(let media)):
+                    return media
+                case .success(nil):
+                    guard attempts == 1 else { continue }
+                    VideoPlaybackLog.current?.record("Slow video range @\(range.lowerBound), racing fresh connection")
+                case .failure(let error):
+                    active -= 1
+                    guard active == 0 else { continue }
+                    guard attempts < maximumMediaAttempts else { throw error }
+                    try await Task.sleep(for: .milliseconds(150 * attempts))
+                }
+                attempts += 1
+                active += 1
+                group.addTask { [attempts] in
+                    let fresh = YouTubeMediaTransport.makePlaybackSession()
+                    defer { fresh.invalidateAndCancel() }
+                    return try await fetchRange(source, session: fresh, range: range, attempt: attempts)
+                }
+            }
+            throw MediaProxyError.invalidResponse
+        }
+    }
+
+    private static func fetchRange(
+        _ source: YouTubeStream, session: URLSession, range: Range<Int64>, attempt: Int
+    ) async throws -> Media {
+        try Task.checkCancellation()
+        let bytes = "bytes=\(range.lowerBound)-\(range.upperBound - 1)"
+        var request = URLRequest(url: source.url)
+        request.httpShouldHandleCookies = false
+        request.setValue(bytes, forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        for (header, value) in source.requestHeaders {
+            request.setValue(value, forHTTPHeaderField: header)
         }
 
-        throw lastError
+        let kind = source.includesVideo ? "video" : "audio"
+        let (data, response) = try await VideoPlaybackLog.data(
+            "\(kind) itag=\(source.itag) \(bytes) #\(attempt)", session: session, request: request
+        )
+        guard let http = response as? HTTPURLResponse else { throw MediaProxyError.invalidResponse }
+        guard http.statusCode == 206 else { throw MediaProxyError.rejected(http.statusCode) }
+        guard data.count == range.count else {
+            VideoPlaybackLog.current?.record("Incomplete \(kind) \(bytes) got=\(data.count)")
+            throw MediaProxyError.invalidResponse
+        }
+        return (data, http.value(forHTTPHeaderField: "Content-Type") ?? "video/mp4")
     }
 
     private func sendResponse(

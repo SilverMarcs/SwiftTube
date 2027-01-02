@@ -10,6 +10,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class VideoLoader {
+    let music = MusicFeed()
 
     private(set) var shortVideos: [Video] = []
     private(set) var recommendations: [Video] = []

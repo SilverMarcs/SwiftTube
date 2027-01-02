@@ -13,11 +13,30 @@ final class VideoManager {
     private(set) var currentVideo: Video?
     private(set) var player: AVPlayer?
 
+    private(set) var radio: MusicRadio?
+    var miniPlayerVideo: Video? { radio?.current.video ?? currentVideo }
     var isExpanded = false
     var showUpNext = false
     var showTipPrompt = false
 
     private var playbackSession: PlaybackSession?
+    @ObservationIgnored private var logObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private weak var loggedItem: AVPlayerItem?
+    @ObservationIgnored private var lastProgressLog: Double?
+
+    #if DEBUG && !os(tvOS)
+    func hasPlaybackLog(for id: String) -> Bool { playbackSession?.videoID == id }
+
+    func playbackReport(for id: String) -> String? {
+        guard let session = playbackSession, session.videoID == id, let log = session.log else { return nil }
+        var lines = [log.report()]
+        if let player, let item = loggedItem, item === player.currentItem {
+            lines.append("Now " + VideoPlaybackLog.snapshot(player, item: item))
+            lines.append(VideoPlaybackLog.metrics(item))
+        }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+    #endif
 
     var isSetting: Bool {
         playbackSession?.phase.isLoading ?? false
@@ -152,6 +171,9 @@ final class VideoManager {
     /// was suspended, when the localhost manifest listener is gone. Recover
     /// right away rather than waiting for the scene to become active.
     private func handleTimeControlChange(_ player: AVPlayer, wasPaused: Bool) {
+        if self.player === player, let item = loggedItem, item === player.currentItem {
+            playbackSession?.log?.record(VideoPlaybackLog.snapshot(player, item: item))
+        }
         guard isAppInBackground,
               wasPaused,
               self.player === player,
@@ -177,6 +199,11 @@ final class VideoManager {
         if (!isAppInBackground && manifestServerRecoveryToken != session.currentToken)
             || player.timeControlStatus == .playing {
             session.position.recordStablePosition(seconds)
+        }
+        if session.log != nil, player.timeControlStatus == .playing,
+           lastProgressLog.map({ abs(seconds - $0) >= 15 }) ?? true {
+            session.log?.record("Progress " + VideoPlaybackLog.snapshot(player, item: item))
+            lastProgressLog = seconds
         }
         sponsor.refresh(playerSeconds: seconds)
 
@@ -206,7 +233,7 @@ final class VideoManager {
         playbackSession = session
     }
 
-    private func observeItemEnd(_ item: AVPlayerItem) {
+    private func observeItemEnd(_ item: AVPlayerItem, token: PlaybackLoadToken) {
         removeEndObserver()
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -214,6 +241,7 @@ final class VideoManager {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                guard self?.isCurrent(token) == true else { return }
                 self?.handlePlaybackEnded()
             }
         }
@@ -232,6 +260,24 @@ final class VideoManager {
         token: PlaybackLoadToken
     ) {
         removeHealthObservers()
+
+        if playbackSession?.log != nil {
+            loggedItem = item
+            lastProgressLog = nil
+            for name in [AVPlayerItem.playbackStalledNotification, AVPlayerItem.newErrorLogEntryNotification] {
+                let observer = NotificationCenter.default.addObserver(forName: name, object: item, queue: nil) { [weak self, weak item] _ in
+                    Task { @MainActor [weak self, weak item] in
+                        guard let self, let item, let player = self.player, self.isCurrent(token),
+                              player.currentItem === item, let log = self.playbackSession?.log else { return }
+                        let event = name == AVPlayerItem.playbackStalledNotification ? "STALL" : "AV error event"
+                        log.record(event + " " + VideoPlaybackLog.snapshot(player, item: item))
+                        let metrics = VideoPlaybackLog.metrics(item)
+                        if !metrics.isEmpty { log.record(metrics) }
+                    }
+                }
+                logObservers.append(observer)
+            }
+        }
 
         statusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
@@ -269,6 +315,9 @@ final class VideoManager {
     }
 
     private func removeHealthObservers() {
+        for observer in logObservers { NotificationCenter.default.removeObserver(observer) }
+        logObservers.removeAll()
+        loggedItem = nil
         statusObservation?.invalidate()
         statusObservation = nil
         if let failObserver {
@@ -287,6 +336,7 @@ final class VideoManager {
               session.matches(token)
         else { return }
 
+        session.log?.record("AVPlayer item ready")
         session.markItemReady()
         playbackSession = session
         stopInstallationWatchdogIfReady(session)
@@ -313,6 +363,7 @@ final class VideoManager {
               session.matches(token)
         else { return }
 
+        session.log?.record("Time jump to " + VideoPlaybackLog.seconds(item.currentTime().seconds))
         session.position.recordStablePosition(item.currentTime().seconds)
         playbackSession = session
     }
@@ -329,7 +380,8 @@ final class VideoManager {
         else { return }
 
         let source = session.source
-        let failureDetails = Self.playbackFailureDetails(for: item)
+        let failureDetails = VideoPlaybackLog.metrics(item)
+        session.log?.record("Item failure " + failureDetails)
         print("Playback failed for \(video.id) using \(String(describing: source?.kind)): \(failureDetails)")
 
         // The proxy listener is expected to disappear while suspended. Keep
@@ -350,6 +402,7 @@ final class VideoManager {
     }
 
     private func handlePlaybackEnded() {
+        playbackSession?.log?.record("Playback ended")
         persistCurrentTime()
         #if !os(tvOS)
         guard !upNextVideos.isEmpty else { return }
@@ -359,11 +412,44 @@ final class VideoManager {
 
     // MARK: - Selection and recovery
 
+    // The app shares presentation and a single playback owner. Music owns
+    // its queue, lifetime and controls independently of the video session.
+    func startRadio(_ seed: MusicItem) {
+        showTipPrompt = false
+        isExpanded = true
+        guard radio?.matches(seed) != true else { return }
+        radio?.stop()
+        persistCurrentTime()
+        loadingTask?.cancel()
+        loadingWatchdogTask?.cancel()
+        resumeWatchdogTask?.cancel()
+        upNextTask?.cancel()
+        watchtime.finalize(playerPosition: player?.currentTime().seconds)
+        playbackSession = nil
+        currentVideo = nil
+        currentVideoIsStaged = false
+        showUpNext = false
+        isLoadingUpNext = false
+        upNextVideos = []
+        discardPlayer()
+        radio = MusicRadio(seed: seed)
+        radio?.play()
+    }
+
+    func stopRadioIfAccountChanged() {
+        guard let radio, radio.sessionID != YTTVAuthManager.shared.sessionID else { return }
+        radio.stop()
+        self.radio = nil
+        isExpanded = false
+    }
+
     func setVideo(_ video: Video, autoPlay: Bool = true) {
         showTipPrompt = false
         isExpanded = autoPlay
         persistCurrentTime()
         guard video.id != currentVideo?.id || currentVideoIsStaged else { return }
+        radio?.stop()
+        radio = nil
         beginPlayback(of: video, autoPlay: autoPlay)
     }
 
@@ -371,7 +457,7 @@ final class VideoManager {
     /// and prebuffering a paused video cost ~20 requests and several MB per
     /// launch; the first play or player presentation loads it instead.
     func stageVideo(_ video: Video) {
-        guard currentVideo == nil else { return }
+        guard currentVideo == nil, radio == nil else { return }
         currentVideo = video
         currentVideoIsStaged = true
     }
@@ -405,6 +491,7 @@ final class VideoManager {
               var session = playbackSession
         else { return }
 
+        session.log?.record("Manual retry")
         recordCurrentPositionIfHealthy(in: &session)
         loadWasInterruptedByBackground = false
         manifestBackedItemNeedsRecovery = false
@@ -421,10 +508,12 @@ final class VideoManager {
     }
 
     func restorePlaybackAfterActivation() {
+        if let radio { radio.engine.didBecomeActive(); return }
         #if !os(macOS)
         // Becoming active after a temporary interruption isn't a suspension.
         guard isAppInBackground else { return }
         #endif
+        playbackSession?.log?.record("Foreground")
         isAppInBackground = false
         if watchtimeNeedsRestartAfterBackground,
            let video = currentVideo {
@@ -497,6 +586,7 @@ final class VideoManager {
             || player.currentItem?.status == .failed
         manifestBackedItemNeedsRecovery = false
 
+        session.log?.record("Recovery manifest=\(manifestIsAvailable) failed=\(itemNeedsRecovery) expiring=\(sourceIsExpiring)")
         // Same-port restoration keeps a healthy installed item alive. Only a
         // failed item or an unavailable original port needs the expensive
         // extraction and AVPlayerItem replacement path.
@@ -549,6 +639,7 @@ final class VideoManager {
                    duration.isFinite, currentTime >= duration - 0.5 { return }
             }
             guard let self else { return }
+            self.playbackSession?.log?.record("Resume timeout")
             self.surfacePlaybackFailure(
                 .player("The video did not resume playing."), for: video, sessionID: token.sessionID
             )
@@ -564,6 +655,8 @@ final class VideoManager {
     /// if no time passed. Cancel only an in-flight load; a healthy ready item is
     /// left untouched and checked cheaply when the scene becomes active again.
     func prepareForBackground() {
+        guard radio == nil else { return }
+        playbackSession?.log?.record("Background")
         isAppInBackground = true
         resumeWatchdogTask?.cancel()
         resumeWatchdogTask = nil
@@ -593,6 +686,9 @@ final class VideoManager {
         else { return }
 
         let token = session.beginLoad()
+        loggedItem = nil
+        let log = session.log
+        log?.record("Load \(freshness) intent=\(session.intent)")
         // Retain the player and its manifest lease until the replacement is
         // ready. Fullscreen AVKit presentations are attached to this player.
         playbackSession = session
@@ -600,11 +696,9 @@ final class VideoManager {
 
         loadingTask = Task { [weak self] in
             guard let self else { return }
-            await self.loadVideoStream(
-                for: video,
-                token: token,
-                freshness: freshness
-            )
+            await VideoPlaybackLog.$current.withValue(log) {
+                await self.loadVideoStream(for: video, token: token, freshness: freshness)
+            }
             guard self.playbackSession?.matches(token) == true else { return }
             self.loadingTask = nil
         }
@@ -650,6 +744,8 @@ final class VideoManager {
               session.matches(token)
         else { return }
 
+        let log = session.log
+        log?.record("Source \(source.kind) ready")
         session.phase = .installing
         session.source = source
         playbackSession = session
@@ -662,7 +758,7 @@ final class VideoManager {
         if player?.status == .failed {
             discardPlayer()
         }
-        observeItemEnd(playerItem)
+        observeItemEnd(playerItem, token: token)
         observeItemHealth(playerItem, for: video, token: token)
 
         guard !Task.isCancelled, isCurrent(token) else { return }
@@ -687,11 +783,13 @@ final class VideoManager {
         )
 
         #if !os(macOS)
+        log?.record("Wait for metadata artwork")
         let artwork = await PlayerMetadataBuilder.artwork(from: artworkDownload, timeout: .seconds(2))
         guard !Task.isCancelled,
               isCurrent(token),
               player?.currentItem === playerItem
         else { return }
+        log?.record("Artwork available=\(artwork != nil)")
         playerItem.externalMetadata = PlayerMetadataBuilder.externalMetadata(
             for: currentVideo ?? video,
             artwork: artwork
@@ -704,7 +802,9 @@ final class VideoManager {
                   isCurrent(token),
                   player?.currentItem === playerItem
             else { return }
+            log?.record("Resume seek to " + VideoPlaybackLog.seconds(resumeAt))
             await player?.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+            log?.record("Seek returned")
             guard !Task.isCancelled,
                   isCurrent(token),
                   player?.currentItem === playerItem
@@ -716,6 +816,7 @@ final class VideoManager {
               isCurrent(token),
               player?.currentItem === playerItem
         else { return }
+        log?.record("Apply intent \(intent)")
         if intent == .playing {
             player?.play()
         } else {
@@ -738,6 +839,7 @@ final class VideoManager {
             guard let self, self.isCurrent(token),
                   case .resolving = self.playbackSession?.phase else { return }
             self.loadingTask?.cancel()
+            self.playbackSession?.log?.record("Resolution timeout")
             self.surfacePlaybackFailure(.player("The video took too long to load. Please retry."),
                 for: video, sessionID: token.sessionID)
         }
@@ -781,6 +883,7 @@ final class VideoManager {
               case .installing = session.phase
         else { return }
 
+        session.log?.record("Installation timeout")
         loadingTask?.cancel()
         surfacePlaybackFailure(
             .player("The video took too long to become ready."),
@@ -814,6 +917,10 @@ final class VideoManager {
         resumeWatchdogTask?.cancel()
         resumeWatchdogTask = nil
         manifestBackedItemNeedsRecovery = false
+        if let player, let item = loggedItem, player.currentItem === item {
+            session.log?.record("Before teardown " + VideoPlaybackLog.snapshot(player, item: item))
+        }
+        session.log?.record("Failure " + failure.diagnosticName)
         watchtime.finalize(playerPosition: session.position.seconds)
         discardPlayer()
         session.source = nil
@@ -835,26 +942,6 @@ final class VideoManager {
         return false
     }
 
-    private static func playbackFailureDetails(for item: AVPlayerItem) -> String {
-        var details: [String] = []
-        if let error = item.error as NSError? {
-            details.append("error=\(error.domain)/\(error.code) \(error.localizedDescription)")
-            if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
-                details.append(
-                    "underlying=\(underlying.domain)/\(underlying.code) \(underlying.localizedDescription)"
-                )
-            }
-        }
-        if let events = item.errorLog()?.events, !events.isEmpty {
-            let eventDetails = events.suffix(3).map { event in
-                "status=\(event.errorStatusCode) domain=\(event.errorDomain) "
-                    + "comment=\(event.errorComment ?? "none") uri=\(event.uri ?? "none")"
-            }
-            details.append(contentsOf: eventDetails)
-        }
-        return details.isEmpty ? "no AVFoundation error details" : details.joined(separator: " | ")
-    }
-
     private func isCurrent(_ token: PlaybackLoadToken) -> Bool {
         playbackSession?.matches(token) == true && currentVideo?.id == token.videoID
     }
@@ -872,6 +959,7 @@ final class VideoManager {
     /// Called when the full player UI is dismissed. Leaving it doesn't stop a
     /// video that is floating in Picture in Picture.
     func playerDidDisappear() {
+        guard radio == nil else { return }
         #if !os(macOS)
         guard !playerHost.isPictureInPictureActive else { return }
         #endif
@@ -905,6 +993,7 @@ final class VideoManager {
     }
 
     func togglePlayPause() {
+        if let radio { radio.engine.togglePlayPause(); return }
         if currentVideoIsStaged, let video = currentVideo {
             beginPlayback(of: video, autoPlay: true)
             return
@@ -944,7 +1033,7 @@ final class VideoManager {
         upNextTask = Task { [weak self] in
             guard let self else { return }
             let related = try? await InnerTubeAPI.shared.fetchRelatedVideos(videoId: video.id)
-            guard self.currentVideo?.id == video.id else { return }
+            guard !Task.isCancelled, self.currentVideo?.id == video.id else { return }
             self.upNextVideos = related ?? []
             self.isLoadingUpNext = false
         }

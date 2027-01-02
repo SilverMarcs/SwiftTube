@@ -14,6 +14,7 @@ nonisolated struct YouTubeStream: Sendable {
     /// Bytes from the start of the file through the end of its sidx box, when
     /// the player response reports indexRange.
     let metadataByteCount: Int?
+    let durationSeconds: Double?
 
     var videoCodec: String? {
         codecs.first { $0.hasPrefix("avc1.") || $0.hasPrefix("av01.") }
@@ -32,6 +33,13 @@ nonisolated struct YouTubeStream: Sendable {
     /// Check the index and access beyond the first MiB for each selected
     /// stream. Alternate audio only reaches here when its playlist is requested.
     func prepareForPlayback(using session: URLSession) async throws -> FMP4Info {
+        let track = (includesVideo ? "video" : "audio") + " itag=\(itag)"
+        return try await VideoPlaybackLog.$track.withValue(track) {
+            try await prepareRanges(using: session)
+        }
+    }
+
+    private func prepareRanges(using session: URLSession) async throws -> FMP4Info {
         let info = try await FMP4Parser.parse(
             url: url,
             requestHeaders: requestHeaders,

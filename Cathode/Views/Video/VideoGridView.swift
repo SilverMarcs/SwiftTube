@@ -8,6 +8,10 @@ struct VideoGridView: View {
     var showChannelLinkInContextMenu: Bool = true
     var showsBookmarkIcon: Bool = true
     var isGuestAllowed: Bool = false
+    var musicItems: [MusicItem] = []
+    var musicRoute: MusicShelfRoute?
+    var hasMoreMusic = false
+    var loadMoreShorts: (() async -> Void)?
     /// When `true` (default), any Shorts in `videos` are pulled into a horizontal
     /// rail on top and the vertical grid shows only non-Shorts. Turn off where the
     /// order is meaningful (e.g. the Up Next queue).
@@ -24,12 +28,10 @@ struct VideoGridView: View {
     var emptySystemImage: String = "play.rectangle"
     var emptyDescription: String? = nil
 
-    /// tvOS uses the vertical grid layout with focus-scaled landscape cards; a
-    /// portrait Shorts rail doesn't fit that model, so we never extract there and
-    /// let Shorts render inline in the grid instead.
+    /// Keep the standard tvOS grid outside the mixed Search and History feeds.
     private var shortsExtractionEnabled: Bool {
         #if os(tvOS)
-        false
+        extractsShorts && musicRoute != nil
         #else
         extractsShorts
         #endif
@@ -69,6 +71,28 @@ struct VideoGridView: View {
         #endif
     }
 
+    @ViewBuilder
+    private func shelves(_ shorts: [Video]) -> some View {
+        if !shorts.isEmpty {
+            if musicRoute != nil && shorts.count > 6 {
+                ShelfPreview(items: shorts, destination: ShortsGridRoute(), label: "See more Shorts",
+                             size: CGSize(width: 120, height: 120 * 16 / 9), radius: 12) {
+                    ShortRailCard(video: $0)
+                }
+                .padding(.bottom, 20)
+            } else {
+                ShortsRail(shorts: shorts, onReachEnd: onReachEnd)
+            }
+        }
+        if let musicRoute, !musicItems.isEmpty {
+            ShelfPreview(items: musicItems, destination: musicRoute, label: "See more music",
+                         size: CGSize(width: 154, height: 154), radius: 7, hasMore: hasMoreMusic) {
+                MusicCard(item: $0)
+            }
+            .padding(.bottom, 20)
+        }
+    }
+
     var body: some View {
         // Filter once per body: each cell's `.task` compares against the last id,
         // and re-filtering there made a full scroll quadratic.
@@ -79,10 +103,7 @@ struct VideoGridView: View {
             if usesGridLayout {
                 ScrollView {
                     LazyVStack(spacing: gridSpacing) {
-                        // The Shorts rail supplies its own leading gutter.
-                        if !shorts.isEmpty {
-                            ShortsRail(shorts: shorts, onReachEnd: onReachEnd)
-                        }
+                        shelves(shorts)
                         LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
                             ForEach(mainVideos) { video in
                                 VideoCard(video: video, showChannelLink: showChannelLinkInContextMenu, showsBookmarkIcon: showsBookmarkIcon)
@@ -101,14 +122,12 @@ struct VideoGridView: View {
                 .modifier(RefreshableModifier(onRefresh: onRefresh))
             } else {
                 List {
-                    if !shorts.isEmpty {
-                        ShortsRail(shorts: shorts, onReachEnd: onReachEnd)
-                            #if !os(tvOS)
-                            .listRowSeparator(.hidden)
-                            #endif
-                            .listRowInsets(.horizontal, 0)
-                            .listRowInsets(.vertical, 0)
-                    }
+                    shelves(shorts)
+                        .listRowInsets(EdgeInsets())
+                        #if !os(tvOS)
+                        .listRowSeparator(.hidden)
+                        #endif
+                        .navigationLinkIndicatorVisibility(.hidden)
                     ForEach(mainVideos) { video in
                         VideoCard(video: video, showChannelLink: showChannelLinkInContextMenu, showsBookmarkIcon: showsBookmarkIcon)
                             #if !os(tvOS)
@@ -125,8 +144,22 @@ struct VideoGridView: View {
                 .modifier(RefreshableModifier(onRefresh: onRefresh))
             }
         }
+        .navigationDestination(for: ShortsGridRoute.self) { _ in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 16) {
+                    ForEach(shorts) { video in
+                        ShortRailCard(video: video, width: nil)
+                    }
+                    if let loadMoreShorts {
+                        FilteredPageButton(lastID: shorts.last?.id, loadPage: loadMoreShorts)
+                    }
+                }
+                .scenePadding()
+            }
+            .platformTopBar("Shorts", titleDisplayMode: .inline)
+        }
         .overlay {
-            if videos.isEmpty {
+            if videos.isEmpty && musicItems.isEmpty {
                 if !isGuestAllowed && !ytAuth.isSignedIn {
                     ContentUnavailableView(
                         "Sign in to YouTube",
@@ -173,6 +206,31 @@ struct VideoGridView: View {
         }
     }
 }
+
+/// A mixed page can contain no matches. Offer another page explicitly
+/// in that case instead of automatically walking the entire result set.
+struct FilteredPageButton: View {
+    let lastID: String?
+    let loadPage: () async -> Void
+    @State private var loading = false
+
+    var body: some View {
+        Button("Load More") { Task { await load() } }
+            .opacity(loading ? 0 : 1)
+            .disabled(loading)
+            .overlay { if loading { ProgressView() } }
+            .task(id: lastID) { await load() }
+    }
+
+    private func load() async {
+        guard !loading else { return }
+        loading = true
+        await loadPage()
+        loading = false
+    }
+}
+
+private struct ShortsGridRoute: Hashable {}
 
 private struct RefreshableModifier: ViewModifier {
     let onRefresh: (() async -> Void)?
